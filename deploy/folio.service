@@ -1,0 +1,21 @@
+[Unit]
+Description=Folio private document library
+After=network.target
+
+[Service]
+Type=simple
+User=folio
+Group=folio
+WorkingDirectory=/opt/folio/current
+ExecStart=/opt/folio/current/folio-server -data /var/lib/folio -static /opt/folio/current/dist -examples /opt/folio/current/examples -origin https://119.29.131.73 -listen 127.0.0.1:4387
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+import ReactDOM from 'react-dom/client';
+import Gateway from './cloud/Gateway';
+import 'katex/dist/katex.min.css';
+import './styles.css';
+import './menu.css';
+import './cloud.css';
+import './mobile.css';
+import './ai.css';
+import { installMobileViewport } from './lib/mobile';
+const removeViewportListeners = installMobileViewport();
+if (import.meta.hot) import.meta.hot.dispose(() => removeViewportListeners?.());
+ReactDOM.createRoot(document.getElementById('root')!).render(<Gateway />);

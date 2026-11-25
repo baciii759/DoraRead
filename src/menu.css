@@ -1,0 +1,20 @@
+/* Portaled menus stay outside layout and all clipped/scrollable panels. */
+.floating-menu {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  z-index: 80;
+  margin: 0;
+  max-width: calc(100vw - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-app-region: no-drag;
+  animation: none;
+}
+.floating-menu [role="menuitem"]:focus-visible {
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+.recent-more[aria-expanded="true"] { opacity: 1; }

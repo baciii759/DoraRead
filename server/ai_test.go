@@ -1,0 +1,114 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func setupAI(t *testing.T, handler http.HandlerFunc) (*Server, Object) {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/models" {
+			jsonResponse(w, 200, AIModels{Default: "test-model", Models: []string{"test-model", "other-model"}})
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(upstream.Close)
+	s := testServer(t)
+	s.ai = &AIBridge{URL: upstream.URL, Client: upstream.Client(), slots: make(chan struct{}, 2)}
+	doc, err := s.importDocument(Import{Name: "note.md", Content: "# Title\n\nSelected passage.\n\nUnrelated private paragraph."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, Object{"path": "cloud:" + doc.ID, "version": doc.Version, "model": "test-model", "question": "Explain this passage", "anchor": Object{"quote": "Selected passage.", "prefix": "", "suffix": ""}, "history": []any{}}
+}
+func TestAIRequiresAuthenticationAndValidSelection(t *testing.T) {
+	calls := 0
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) { calls++ })
+	if w := call(t, s, "POST", "/api/ai/ask", input, false); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	for _, change := range []Object{{"model": "unavailable"}, {"version": "old"}, {"question": ""}} {
+		value := clone(input)
+		for key, next := range change {
+			value[key] = next
+		}
+		if w := call(t, s, "POST", "/api/ai/ask", value, true); w.Code < 400 {
+			t.Fatal("invalid AI request accepted")
+		}
+	}
+	if calls != 0 {
+		t.Fatal("invalid requests invoked upstream")
+	}
+	w := call(t, s, "GET", "/api/ai/models", nil, true)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "test-model") {
+		t.Fatal(w.Body.String())
+	}
+}
+func TestAIStreamsSelectionWithoutSendingWholeDocument(t *testing.T) {
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		prompt, _ := body["prompt"].(string)
+		if body["model"] != "test-model" || !strings.Contains(prompt, "Selected passage") || strings.Contains(prompt, "Unrelated private paragraph") {
+			t.Error("incorrect AI context")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"A useful explanation.\"}\n\nevent: done\ndata: {}\n\n")
+	})
+	w := call(t, s, "POST", "/api/ai/ask", input, true)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "event: delta") || !strings.Contains(w.Body.String(), "event: done") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+func TestAIErrorDoesNotExposeUpstreamDetails(t *testing.T) {
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "secret-token-and-private-input", 429) })
+	w := call(t, s, "POST", "/api/ai/ask", input, true)
+	if w.Code != 502 || strings.Contains(w.Body.String(), "secret-token") {
+		t.Fatal(w.Body.String())
+	}
+}
+func TestAICancellationReachesUpstreamWithoutLockingLibrary(t *testing.T) {
+	canceled := make(chan struct{})
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"partial\"}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(canceled)
+	})
+	server := httptest.NewServer(s)
+	defer server.Close()
+	body, _ := json.Marshal(input)
+	req, _ := http.NewRequest("POST", server.URL+"/api/ai/ask", bytes.NewReader(body))
+	req.Header.Set("X-Folio-Request", "1")
+	req.AddCookie(&http.Cookie{Name: "folio_session", Value: s.sessionCookie()})
+	response, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 1024)
+	if _, err := response.Body.Read(buffer); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); call(t, s, "GET", "/api/bootstrap", nil, true) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("generation blocked document reads")
+	}
+	_ = response.Body.Close()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("upstream did not cancel")
+	}
+}

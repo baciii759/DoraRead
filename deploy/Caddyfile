@@ -1,0 +1,20 @@
+{
+    admin 127.0.0.1:2019
+    default_sni 119.29.131.73
+}
+
+119.29.131.73 {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            profile shortlived
+        }
+    }
+    encode zstd gzip
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "same-origin"
+    }
+    reverse_proxy 127.0.0.1:4387
+}

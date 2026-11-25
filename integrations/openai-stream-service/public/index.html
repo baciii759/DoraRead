@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/app.css">
+    <script type="module" src="/app.js"></script>
+    <title>API 工作台</title>
+  </head>
+  <body>
+    <div class="shell" id="shell">
+      <aside id="sidebar" aria-label="工作区侧栏">
+        <div class="brand"><span class="terminal-mark" aria-hidden="true">›_</span>API 工作台
+          <button type="button" id="close-sidebar" class="icon-button" aria-label="收起侧栏" title="收起侧栏">×</button>
+        </div>
+        <button class="new-request" id="new-request" type="button">
+          <span class="compose-icon" aria-hidden="true"></span>新提问
+        </button>
+        <nav aria-labelledby="recent-label">
+          <h2 id="recent-label">本页提问</h2>
+          <p id="history-empty">暂无提问</p>
+          <ul id="history"></ul>
+        </nav>
+        <div class="endpoint">
+          <span class="connection-dot" id="connection-dot" aria-hidden="true"></span>
+          <div><span id="connection" role="status">正在连接</span><small id="address"></small></div>
+        </div>
+      </aside>
+      <button id="backdrop" aria-label="关闭侧栏" type="button" hidden></button>
+      <main>
+        <header class="topbar">
+          <button type="button" class="icon-button" id="sidebar-toggle" aria-controls="sidebar" aria-label="切换侧栏" title="切换侧栏"><span class="panel-icon" aria-hidden="true"></span></button>
+          <span class="crumb">本地工作区</span><span class="slash" aria-hidden="true">/</span><span id="current-title">新提问</span>
+        </header>
+        <div id="stage" class="stage">
+          <section id="conversation" class="conversation" aria-label="当前提问" hidden>
+            <div class="turn">
+              <div class="user-message">
+                <div id="user-prompt"></div>
+                <div id="user-files" class="user-files"></div>
+              </div>
+              <div class="reply-heading">
+                <span class="reply-mark" aria-hidden="true">›_</span><strong id="reply-model"></strong>
+                <span id="status" role="status"></span>
+              </div>
+              <div id="answer" role="article" aria-label="模型回复" dir="auto"></div>
+              <p id="reply-error" role="alert" hidden></p>
+            </div>
+          </section>
+          <div class="composer-wrap">
+            <h1 id="welcome">有什么想问的？</h1>
+            <form id="request" aria-label="提问">
+              <ul id="files" aria-label="已选附件"></ul>
+              <label class="sr-only" for="prompt">问题</label>
+              <textarea id="prompt" rows="2" placeholder="输入问题，或添加附件一起分析…" dir="auto"></textarea>
+              <div class="toolbar">
+                <label class="icon-button add-file" title="添加附件">
+                  <input id="picker" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.mp3,.wav,.m4a,.ogg,.flac,.webm" aria-label="添加附件" aria-describedby="limits">
+                  <span class="plus-icon" aria-hidden="true"></span>
+                </label>
+                <span class="divider" aria-hidden="true"></span>
+                <div class="model-field">
+                  <select id="model" aria-label="回复模型" title="切换回复模型" disabled><option value="">加载模型…</option></select>
+                </div>
+                <button class="send-button" type="submit" id="send" title="发送" aria-label="发送" disabled><span class="up-icon" aria-hidden="true"></span></button>
+                <button class="send-button" type="button" id="stop" title="停止生成" aria-label="停止生成" hidden><span class="stop-icon" aria-hidden="true"></span></button>
+              </div>
+            </form>
+            <div class="composer-note">
+              <span id="limits">图片、PDF、语音 · 最多 8 个，共 20 MiB</span>
+              <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
+            </div>
+            <p id="error" role="alert" hidden></p>
+            <button type="button" id="retry-models" hidden>重新加载模型</button>
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
