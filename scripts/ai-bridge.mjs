@@ -22,7 +22,7 @@ try {
   const catalog = await client.models.list({ timeout: 4000 });
   const available = new Set(catalog.data.map(value => value.id)); models = models.filter(value => value === model || available.has(value));
 } catch { /* The configured default remains callable without a model catalog. */ }
-const server = createApp({ client, model, models, transcriptionModel: 'gpt-4o-mini-transcribe' });
+const server = createApp({ client, model, models, transcriptionModel: process.env.FOLIO_TRANSCRIPTION_MODEL || config.transcriptionModel || 'gpt-transcribe' });
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(18788, '127.0.0.1', resolve); });
 const ssh = spawn('/usr/bin/ssh', [
   '-NT', '-i', path.join(configDirectory, 'deploy.pem'), '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',

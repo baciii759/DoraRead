@@ -19,7 +19,7 @@ read -rs 'OPENAI_API_KEY?粘贴 API Key 后按回车：' && export OPENAI_API_KE
 npm start
 ```
 
-打开 [本机页面](http://127.0.0.1:8787/)。服务仅监听 `127.0.0.1`。默认端口为 `8787`，可用 `PORT` 修改。回复模型默认为 `gpt-5.4-mini`，语音转写模型默认为 `gpt-4o-mini-transcribe`，分别可用 `OPENAI_MODEL`、`OPENAI_TRANSCRIPTION_MODEL` 修改。配置变更在重启后生效。
+打开 [本机页面](http://127.0.0.1:8787/)。服务仅监听 `127.0.0.1`。默认端口为 `8787`，可用 `PORT` 修改。回复模型默认为 `gpt-5.4-mini`，语音转写模型默认为 `gpt-transcribe`，分别可用 `OPENAI_MODEL`、`OPENAI_TRANSCRIPTION_MODEL` 修改。配置变更在重启后生效。
 
 ## 流式接口
 

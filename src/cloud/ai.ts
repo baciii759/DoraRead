@@ -1,7 +1,10 @@
 import type { Anchor } from '../types';
 
-export interface AIContext { path: string; version: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialSkillIds?: string[] }
-export interface AITurn { question: string; answer: string }
+export interface CommentCitation { threadId: string; messageId?: string; author: string; text: string }
+export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string }
+export interface AIReference { anchor: Anchor; scope: 'selection' | 'document'; nonce: number; version: string; commentCitation?: CommentCitation }
+export interface AIContext { path: string; version: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
+export interface AITurn { question: string; answer: string; attachmentIds?: string[] }
 export interface AIResult { question: string; answer: string; model: string; complete: boolean }
 export interface ModelCatalog { available: boolean; default_model: string; models: string[] }
 export interface AISkill { id: string; name: string; instructions: string; enabled: boolean; version: string; modifiedAt: number }
@@ -11,14 +14,17 @@ export interface SupplementPreview { path: string; version: string; content: str
 export interface ChatTurn {
   id: string; context: AIContext; question: string; answer: string; model: string; skillIds: string[];
   status: 'generating' | 'done' | 'stopped' | 'error'; createdAt: number; synced?: boolean;
+  sessionId?: string; attachments?: ChatAttachment[];
 }
-export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: number }
+export interface ChatSession { id: string; documentPath: string; documentName: string; title: string; preview: string; createdAt: number; updatedAt: number; version: number; turnCount: number; archived: boolean; isDefault: boolean }
+export interface SessionPage { sessions: ChatSession[]; defaultSession: ChatSession; hasMore: boolean }
+export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: number; session: ChatSession }
 
-export async function streamAnswer(context: AIContext, question: string, model: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, skillIds: string[] = []) {
+export async function streamAnswer(context: AIContext, question: string, model: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, skillIds: string[] = [], attachmentIds: string[] = []) {
   const response = await fetch('/api/ai/ask', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
-    body: JSON.stringify({ path: context.path, version: context.version, anchor: context.anchor, question, model, history, scope: context.scope || 'selection', skillIds }),
+    body: JSON.stringify({ path: context.path, version: context.version, anchor: context.anchor, question, model, history, scope: context.scope || 'selection', skillIds, sessionId: context.sessionId, attachmentIds, commentCitation: context.commentCitation }),
   });
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));

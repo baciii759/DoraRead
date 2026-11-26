@@ -170,3 +170,18 @@ test('rejects malformed instructions and output schemas before invoking Response
     assert.match((await response.json()).error.code, /^invalid_(instructions|format)$/);
   }
 });
+
+test('keeps Skill instructions and structured output when files use multipart input', async t => {
+ let captured;
+ const url=await start(t,{responses:{create:async function*(request){captured=request;yield {type:'response.completed'};}}});
+ const form=new FormData();form.set('prompt','Read the document');form.set('model','test-model');form.set('instructions','Use the configured writing rules');form.set('format',JSON.stringify({type:'json_schema',name:'media_check',strict:true,schema:{type:'object',additionalProperties:false,properties:{answer:{type:'string'}},required:['answer']}}));form.set('files',new Blob(['%PDF-1.4\nfixture']), 'note.pdf');
+ const response=await fetch(url,{method:'POST',body:form});assert.equal(response.status,200);assert.match(await response.text(),/event: done/);assert.equal(captured.instructions,'Use the configured writing rules');assert.equal(captured.text.format.name,'media_check');assert(captured.input[0].content.some(item=>item.type==='input_file'));
+ form.set('instructions',new Blob(['not text']),'rules.txt');const invalid=await fetch(url,{method:'POST',body:form});assert.equal(invalid.status,400);assert.equal((await invalid.json()).error.code,'invalid_instructions');
+});
+
+test('reuses a completed transcript for repeated audio in one service instance', async t => {
+ let transcriptions=0;const seen=[];
+ const url=await start(t,{audio:{transcriptions:{create:async()=>{transcriptions++;return {text:'reusable spoken context'};}}},responses:{create:async function*(input){seen.push(input.input[0].content);yield {type:'response.completed'};}}});
+ for(let i=0;i<2;i++){const form=new FormData();form.set('prompt','Follow up '+i);form.set('files',new Blob(['same audio bytes']),'recording.wav');const response=await fetch(url,{method:'POST',body:form});assert.equal(response.status,200);await response.text();}
+ assert.equal(transcriptions,1);assert(seen.every(parts=>parts.some(part=>part.text?.includes('reusable spoken context'))));
+});
