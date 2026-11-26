@@ -29,6 +29,7 @@ async function selectText(text) {
     throw Error('Missing selection');
   }, text);
   await page.getByRole('button', { name: 'AI 提问', exact: true }).click();
+  await page.getByRole('button', { name: '展开提问窗口', exact: true }).click();
 }
 const closeModal = () => page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
 async function ask(question) {
@@ -82,7 +83,7 @@ test.describe.serial('Skill configuration and full document supplements', () => 
 
   test('imports, edits and shares Skill configuration from the settings panel', async () => {
     await page.getByRole('button', { name: '阅读设置 ⌘,' }).click(); await page.getByRole('button', { name: /AI Skill/ }).click();
-    const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: '导入 SKILL.md', exact: true }).click();
+    const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: '导入 Skill', exact: true }).click();
     await (await chooser).setFiles({ name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from('---\nname: 分点解释\n---\n\nSKILL_MARKER：先解释，再给例子。') });
     await expect(page.getByRole('textbox', { name: 'Skill 名称' })).toHaveValue('分点解释');
     await page.getByRole('button', { name: '保存 Skill', exact: true }).click(); await expect(page.getByRole('status')).toContainText('Skill 已保存到云端');
@@ -137,7 +138,7 @@ test.describe.serial('Skill configuration and full document supplements', () => 
   });
 
   test('provides a full-document entry, blocks unsaved drafts, and edits the chosen existing question', async () => {
-    await page.getByRole('button', { name: '更多操作', exact: true }).click(); await page.getByRole('menuitem', { name: '对全文提问', exact: true }).click();
+    await page.getByRole('button', { name: '更多操作', exact: true }).click(); await page.getByRole('menuitem', { name: '对全文提问', exact: true }).click(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '对全文提问' })).toBeVisible(); await ask('全文中概率的解释需要补充'); expect(prompts.at(-1).prompt).toContain('全文独有的背景事实');
     await page.getByRole('button', { name: '补充到文档', exact: true }).click(); await page.getByRole('combobox', { name: '补充方式' }).selectOption('existing'); await page.getByRole('combobox', { name: '补充目标' }).selectOption('h2');
     await page.getByRole('button', { name: '生成补充预览', exact: true }).click(); await expect(page.locator('.ai-supplement-preview')).toContainText('补充后的明确说明。'); await page.getByRole('button', { name: '保存补充', exact: true }).click();

@@ -248,7 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Path == "/api/health" {
-			jsonResponse(w, 200, Object{"ok": true, "version": "2.1.0", "storage": "sqlite"})
+			jsonResponse(w, 200, Object{"ok": true, "version": "2.2.0", "storage": "sqlite"})
 			return
 		}
 		if r.URL.Path == "/api/login" {
@@ -792,6 +792,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		conversations, err := s.chatBackup()
+		if err != nil {
+			return nil, err
+		}
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Disposition", "attachment; filename=folio-backup.zip")
 		z := zip.NewWriter(w)
@@ -801,6 +805,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if len(skills) > 0 {
 			b, _ := json.MarshalIndent(skills, "", "  ")
 			entry, _ := z.Create("ai-skills.json")
+			_, _ = entry.Write(b)
+		}
+		if len(conversations) > 0 {
+			b, _ := json.MarshalIndent(conversations, "", "  ")
+			entry, _ := z.Create("ai-conversations.json")
 			_, _ = entry.Write(b)
 		}
 		for _, d := range s.library.Documents {

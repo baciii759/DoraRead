@@ -107,13 +107,13 @@ for (const engine of ['Chrome', 'WebKit']) {
     });
 
     test('streams an answer with the chosen model, saves it as a cloud comment, and adds a reviewed source draft', async ({}, testInfo) => {
-      await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await expect(page.getByRole('dialog', { name: '对这段文字提问' })).toBeVisible();
+      await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).tap(); await expect(page.getByRole('dialog', { name: '对这段文字提问' })).toBeVisible();
       await page.getByRole('combobox', { name: '回答模型' }).selectOption('other-model'); await page.getByRole('textbox', { name: '向 AI 提问' }).fill('解释选中文字并给出例子'); await page.getByRole('button', { name: '发送问题', exact: true }).tap();
       await expect(page.locator('.ai-answer')).toContainText('模型 other-model 给出的具体补充。'); await expect(page.locator('.ai-answer-heading')).toContainText('回答完成');
       expect(prompts.at(-1).model).toBe('other-model'); expect(prompts.at(-1).prompt).toContain(quote); expect(prompts.at(-1).prompt).not.toContain('没有发送给 AI 的私密段落');
       await page.getByRole('combobox', { name: '回答模型' }).selectOption('test-model'); await page.getByRole('button', { name: '保存为旁注', exact: true }).tap();
       await expect(page.locator('.ai-modal')).toHaveCount(0); await expect(peer.locator('.thread-message')).toHaveCount(4); await expect(peer.locator('.thread-message').last()).toContainText('OpenAI · other-model');
-      await page.getByRole('button', { name: '关闭评论面板' }).tap(); await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap();
+      await page.getByRole('button', { name: '关闭评论面板' }).tap(); await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).tap();
       await expect(page.locator('.ai-answer')).toContainText('具体补充'); await page.getByRole('button', { name: '加入源文草稿', exact: true }).tap();
       await expect(page.getByRole('textbox', { name: 'Markdown 源文', exact: true })).toHaveValue(/## 阅读补充/); await page.locator('.source-heading').getByRole('button', { name: '保存', exact: true }).tap();
       await expect(peer.locator('.markdown-body')).toContainText('模型 other-model 给出的具体补充。'); await nav('阅读').tap();
@@ -121,9 +121,9 @@ for (const engine of ['Chrome', 'WebKit']) {
     });
 
     test('stops generation and restores partial answers, with accessible controls in a short viewport', async () => {
-      await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('textbox', { name: '向 AI 提问' }).fill('停止测试'); await page.getByRole('button', { name: '继续提问', exact: true }).tap();
+      await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).tap(); await page.getByRole('textbox', { name: '向 AI 提问' }).fill('停止测试'); await page.getByRole('button', { name: '继续提问', exact: true }).tap();
       await expect(page.locator('.ai-answer')).toContainText('停止前收到的回答。'); await page.getByRole('button', { name: '停止生成', exact: true }).tap(); await expect(page.locator('.ai-answer-heading')).toContainText('回答未完成'); await expect.poll(() => cancellations).toBeGreaterThan(0);
-      await page.locator('.ai-modal').getByRole('button', { name: '关闭', exact: true }).tap(); await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await expect(page.locator('.ai-answer')).toContainText('停止前收到的回答。');
+      await page.locator('.ai-modal').getByRole('button', { name: '关闭', exact: true }).tap(); await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).tap(); await expect(page.locator('.ai-answer')).toContainText('停止前收到的回答。');
       await page.setViewportSize({ width: 390, height: 420 }); await expectFits(page, page.locator('.ai-modal')); await page.getByRole('button', { name: '复制回答', exact: true }).scrollIntoViewIfNeeded(); await expect(page.getByRole('button', { name: '复制回答', exact: true })).toBeInViewport();
       await page.locator('.ai-modal').getByRole('button', { name: '关闭', exact: true }).tap(); await page.setViewportSize({ width: 390, height: 844 }); await nav('设置').tap(); await expectFits(page, page.locator('.settings-modal')); await expect(page.getByRole('textbox', { name: '评论署名' })).toHaveCSS('font-size', '16px');
       expect(errors).toEqual([]);

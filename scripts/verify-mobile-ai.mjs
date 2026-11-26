@@ -34,7 +34,7 @@ try {
   const page=await context.newPage(); const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(endpoint);await expect(page.locator('.markdown-body h1')).toBeVisible();await expect(page.locator('.mobile-navigation')).toBeVisible();await expect(page.locator('.sidebar')).toBeHidden();
   await page.evaluate(()=>{const heading=document.querySelector('.markdown-body h1');const range=document.createRange();range.selectNodeContents(heading);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);});
-  await page.getByRole('button',{name:'AI 提问',exact:true}).tap();await expect(page.getByRole('combobox',{name:'回答模型'})).toHaveValue(models.default_model);
+  await page.getByRole('button',{name:'AI 提问',exact:true}).tap();await page.getByRole('button',{name:'展开提问窗口',exact:true}).tap();await expect(page.getByRole('combobox',{name:'回答模型'})).toHaveValue(models.default_model);
   await page.screenshot({path:path.join(project,'docs/screenshots/folio-mobile-ai-cvm.png'),scale:'css',animations:'disabled'});
   await page.locator('.ai-modal').getByRole('button',{name:'关闭',exact:true}).tap();
   await page.locator('.mobile-navigation').getByRole('button',{name:'旁注',exact:true}).tap();await expect(page.locator('.comments-panel')).toBeVisible();

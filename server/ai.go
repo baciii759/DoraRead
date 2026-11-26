@@ -175,6 +175,14 @@ func (a *AIBridge) models(ctx context.Context) (AIModels, error) {
 }
 func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 	sendError := func(code int, message string) { jsonResponse(w, code, Object{"error": message}) }
+	if r.URL.Path == "/api/ai/skills/import" {
+		s.serveSkillArchive(w, r)
+		return
+	}
+	if r.URL.Path == "/api/ai/conversations" {
+		s.serveConversations(w, r)
+		return
+	}
 	if r.URL.Path == "/api/ai/skills" || strings.HasPrefix(r.URL.Path, "/api/ai/skills/") {
 		s.serveSkills(w, r)
 		return

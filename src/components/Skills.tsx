@@ -15,6 +15,7 @@ export default function SkillsPanel({ onChange }: { onChange?: () => void }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   async function load() {
@@ -25,8 +26,9 @@ export default function SkillsPanel({ onChange }: { onChange?: () => void }) {
   }
   useEffect(() => { alive.current = true; void load(); return () => { alive.current = false; }; }, []);
   function edit(value: SkillDraft | null) {
-    if (draft && JSON.stringify(draft) !== initial && !window.confirm('当前 Skill 尚未保存，是否放弃修改？')) return;
+    if (draft && JSON.stringify(draft) !== initial && !window.confirm('当前 Skill 尚未保存，是否放弃修改？')) return false;
     setDraft(value); setInitial(JSON.stringify(value)); setDeleting(false); setError(''); setMessage('');
+    return true;
   }
   async function save() {
     if (!draft || saving) return;
@@ -50,16 +52,28 @@ export default function SkillsPanel({ onChange }: { onChange?: () => void }) {
   }
   async function importFile(file?: File) {
     if (!file) return;
-    if (file.size > 32000) { setError('请选择 32 KB 以内的 Markdown 或文本文件'); return; }
+    const zipped = /\.zip$/i.test(file.name);
+    if (file.size > (zipped ? 5 * 1024 * 1024 : 32000)) { setError(zipped ? '请选择 5 MB 以内的 ZIP 文件' : '请选择 32 KB 以内的 Markdown 或文本文件'); return; }
+    setImporting(true); setError('');
     try {
-      const instructions = await file.text();
-      const name = instructions.match(/^---\r?\n[\s\S]*?^name:\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, '') || file.name.replace(/\.(md|markdown|txt)$/i, '');
-      edit({ name: name.slice(0, 80), instructions, enabled: true });
-    } catch { setError('文件读取失败，请重新选择'); }
+      let instructions: string, notice = '';
+      if (zipped) {
+        const response = await fetch('/api/ai/skills/import', { method: 'POST', credentials: 'same-origin', headers: { 'X-Folio-Request': '1', 'Content-Type': 'application/zip' }, body: file });
+        const value = await response.json();
+        if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('folio-login-required')); throw new Error(value.error || 'ZIP 文件读取失败'); }
+        instructions = value.content;
+        notice = `已读取 ${value.filename}，确认规则后点击「保存 Skill」。${value.ignoredFiles ? `其余 ${value.ignoredFiles} 个附件未导入。` : ''}`;
+      } else instructions = await file.text();
+      const name = instructions.match(/^---\r?\n[\s\S]*?^name:\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, '') || file.name.replace(/\.(md|markdown|txt|zip)$/i, '');
+      if (!alive.current) return;
+      if (edit({ name: name.slice(0, 80), instructions, enabled: !/^disable-model-invocation:\s*true\s*$/m.test(instructions) }) && notice) setMessage(notice);
+    } catch (error) { if (alive.current) setError((error as Error).message || '文件读取失败，请重新选择'); }
+    finally { if (alive.current) setImporting(false); }
   }
   return <div className="skills-panel">
     <p className="modal-subtitle">用 Skill 约定回答方式、分析步骤和补充格式。配置保存在云端，电脑和手机共用。</p>
-    <div className="skills-toolbar"><button className="subtle-button" disabled={saving} onClick={() => edit(empty())}><Plus size={14}/>新建 Skill</button><button className="subtle-button" disabled={saving} onClick={() => picker.current?.click()}><FileUp size={14}/>导入 SKILL.md</button><button className="icon-button" title="刷新 Skill 列表" aria-label="刷新 Skill 列表" disabled={loading || saving} onClick={() => { setError(''); void load(); }}><RefreshCw size={15} className={loading ? 'spin' : ''}/></button><input ref={picker} type="file" accept=".md,.markdown,.txt" hidden onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ''; }}/></div>
+    <div className="skills-toolbar"><button className="subtle-button" disabled={saving || importing} onClick={() => edit(empty())}><Plus size={14}/>新建 Skill</button><button className="subtle-button" disabled={saving || importing} onClick={() => picker.current?.click()}>{importing ? <Loader2 size={14} className="spin"/> : <FileUp size={14}/>}导入 Skill</button><button className="icon-button" title="刷新 Skill 列表" aria-label="刷新 Skill 列表" disabled={loading || saving || importing} onClick={() => { setError(''); void load(); }}><RefreshCw size={15} className={loading ? 'spin' : ''}/></button><input ref={picker} type="file" accept=".md,.markdown,.txt,.zip" hidden onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ''; }}/></div>
+    <p className="skill-import-hint">支持 Markdown、文本和 ZIP。ZIP 仅读取一个 SKILL.md，不导入附带资源或执行脚本。</p>
     {error && <div className="ai-error" role="alert"><span>{error}</span></div>}
     {message && <p className="skill-message" role="status"><Check size={14}/>{message}</p>}
     <div className={`skills-layout ${draft ? 'has-editor' : ''}`}>

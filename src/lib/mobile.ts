@@ -47,7 +47,7 @@ export function usePanelFocus(ref: RefObject<HTMLElement | null>, open: boolean,
       if (!(event.target instanceof Node) || !panel.contains(event.target)) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(); }
       if (event.key !== 'Tab') return;
-      const controls = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, [tabindex="0"]')].filter(element => element.getClientRects().length);
+      const controls = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')].filter(element => element.getClientRects().length);
       const index = controls.indexOf(document.activeElement as HTMLElement);
       if (!controls.length) { event.preventDefault(); return; }
       if (event.shiftKey && index <= 0 || !event.shiftKey && (index < 0 || index === controls.length - 1)) {

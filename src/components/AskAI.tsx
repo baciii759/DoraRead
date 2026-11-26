@@ -18,11 +18,11 @@ interface Props {
 export default function AskAI({ context, readonly, dirty, onClose, onComment, onAppend, onApply }: Props) {
   const draftKey = `${context.path}:${context.scope || 'selection'}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`;
   const [draft, setDraft] = useState<Draft>(() => {
-    const empty: Draft = { question: '', answer: '', asked: '', model: '', answerModel: '', history: [], status: 'idle', scope: context.scope || 'selection' };
+    const empty: Draft = { question: context.initialQuestion || '', answer: '', asked: '', model: context.initialModel || '', skillIds: context.initialSkillIds, answerModel: '', history: [], status: 'idle', scope: context.scope || 'selection' };
     try {
       const drafts = JSON.parse(localStorage.getItem('folio-ai-drafts') || '{}');
       const value = drafts[draftKey] || (context.scope !== 'document' ? drafts[`${context.path}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`] : undefined);
-      return value ? { ...empty, ...value, status: value.status === 'generating' ? 'stopped' : value.status } : empty;
+      return value ? { ...empty, ...value, question: context.initialQuestion || value.question, model: context.initialModel || value.model, skillIds: context.initialSkillIds || value.skillIds, status: value.status === 'generating' ? 'stopped' : value.status } : empty;
     } catch { return empty; }
   });
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);

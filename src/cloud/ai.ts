@@ -1,6 +1,6 @@
 import type { Anchor } from '../types';
 
-export interface AIContext { path: string; version: string; anchor: Anchor; title: string; scope?: 'selection' | 'document' }
+export interface AIContext { path: string; version: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialSkillIds?: string[] }
 export interface AITurn { question: string; answer: string }
 export interface AIResult { question: string; answer: string; model: string; complete: boolean }
 export interface ModelCatalog { available: boolean; default_model: string; models: string[] }
@@ -8,6 +8,11 @@ export interface AISkill { id: string; name: string; instructions: string; enabl
 export interface OutlineSection { id: string; title: string; level: number; parentId: string }
 export type SupplementMode = 'auto' | 'new' | 'existing';
 export interface SupplementPreview { path: string; version: string; content: string; fragment: string; action: 'new' | 'existing'; targetTitle: string; summary: string; renumbered: boolean }
+export interface ChatTurn {
+  id: string; context: AIContext; question: string; answer: string; model: string; skillIds: string[];
+  status: 'generating' | 'done' | 'stopped' | 'error'; createdAt: number; synced?: boolean;
+}
+export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: number }
 
 export async function streamAnswer(context: AIContext, question: string, model: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, skillIds: string[] = []) {
   const response = await fetch('/api/ai/ask', {
