@@ -1,6 +1,6 @@
 {
   "name": "folio-reader",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "墨读 Folio — 有留白的 Markdown 阅读与批注",

@@ -8,8 +8,8 @@ const fileTypes = '.md,.markdown,.mdown,.mkd,.txt,.png,.jpg,.jpeg,.gif,.webp,.av
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 let device = localStorage.getItem('folio-device');
 if (!device) { device = crypto.randomUUID(); localStorage.setItem('folio-device', device); }
-export async function request<T = unknown>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(url, { method, credentials: 'same-origin', headers: { 'X-Folio-Request': '1', 'X-Folio-Device': device!, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+export async function request<T = unknown>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { method, credentials: 'same-origin', signal, headers: { 'X-Folio-Request': '1', 'X-Folio-Device': device!, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const value = await response.json().catch(() => ({}));
   if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('folio-login-required')); throw new ApiError(response.status, value.error || '服务暂时无法连接'); }
   return value as T;

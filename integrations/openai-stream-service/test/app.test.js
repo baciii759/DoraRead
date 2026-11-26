@@ -144,3 +144,29 @@ test('returns billing errors as HTTP failures without echoing upstream error tex
   assert.equal(body.error.code, 'insufficient_quota');
   assert.doesNotMatch(body.error.message, /private upstream details/);
 });
+
+test('passes Skill instructions and a strict structured format to Responses independently from reference text', async t => {
+  let captured;
+  const url = await start(t, { responses: { create: async function* (request) {
+    captured = request;
+    yield { type: 'response.output_text.delta', delta: '{"answer":"ok"}' };
+    yield { type: 'response.completed' };
+  } } });
+  const format = { type: 'json_schema', name: 'supplement', strict: true, schema: { type: 'object', additionalProperties: false, properties: { answer: { type: 'string' } }, required: ['answer'] } };
+  const response = await fetch(url, { ...jsonRequest, body: JSON.stringify({ prompt: 'Reference document', instructions: 'Use configured Skill rules', format }) });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /event: done/);
+  assert.equal(captured.instructions, 'Use configured Skill rules');
+  assert.deepEqual(captured.text, { format });
+  assert.equal(captured.input[0].content[0].text, 'Reference document');
+  assert.equal(captured.store, false);
+});
+
+test('rejects malformed instructions and output schemas before invoking Responses', async t => {
+  const url = await start(t, {});
+  for (const fields of [{ instructions: [] }, { instructions: 'a'.repeat(80001) }, { format: null }, { format: { type: 'text' } }, { format: { type: 'json_schema', name: 'bad name', strict: true, schema: {} } }]) {
+    const response = await fetch(url, { ...jsonRequest, body: JSON.stringify({ prompt: 'hi', ...fields }) });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error.code, /^invalid_(instructions|format)$/);
+  }
+});

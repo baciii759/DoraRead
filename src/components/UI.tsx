@@ -1,5 +1,9 @@
-import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
-import { X } from 'lucide-react';
+import type { ButtonHTMLAttributes, ReactNode, Ref, SelectHTMLAttributes } from 'react';
+import { ChevronDown, X } from 'lucide-react';
+
+export function StyledSelect({ className = '', children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <span className={`styled-select ${className}`}><select {...props}>{children}</select><ChevronDown size={16} aria-hidden="true"/></span>;
+}
 
 export function IconButton({ label, children, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; children: ReactNode; ref?: Ref<HTMLButtonElement> }) {
   return <button className={`icon-button ${className}`} title={label} aria-label={label} {...props}>{children}</button>;

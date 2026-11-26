@@ -248,7 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Path == "/api/health" {
-			jsonResponse(w, 200, Object{"ok": true, "version": "2.0.0", "storage": "sqlite"})
+			jsonResponse(w, 200, Object{"ok": true, "version": "2.2.0", "storage": "sqlite"})
 			return
 		}
 		if r.URL.Path == "/api/login" {
@@ -788,12 +788,30 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if r.Method != "GET" {
 			return nil, fail(405, "请求方法不支持")
 		}
+		skills, err := s.skills()
+		if err != nil {
+			return nil, err
+		}
+		conversations, err := s.chatBackup()
+		if err != nil {
+			return nil, err
+		}
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Disposition", "attachment; filename=folio-backup.zip")
 		z := zip.NewWriter(w)
 		b, _ := json.MarshalIndent(s.library, "", "  ")
 		entry, _ := z.Create("library.json")
 		_, _ = entry.Write(b)
+		if len(skills) > 0 {
+			b, _ := json.MarshalIndent(skills, "", "  ")
+			entry, _ := z.Create("ai-skills.json")
+			_, _ = entry.Write(b)
+		}
+		if len(conversations) > 0 {
+			b, _ := json.MarshalIndent(conversations, "", "  ")
+			entry, _ := z.Create("ai-conversations.json")
+			_, _ = entry.Write(b)
+		}
 		for _, d := range s.library.Documents {
 			files := map[string]string{d.Version + ".md": d.Version + ".md"}
 			for _, file := range d.Assets {

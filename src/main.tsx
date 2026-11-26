@@ -6,6 +6,7 @@ import './menu.css';
 import './cloud.css';
 import './mobile.css';
 import './ai.css';
+import './chat.css';
 import { installMobileViewport } from './lib/mobile';
 const removeViewportListeners = installMobileViewport();
 if (import.meta.hot) import.meta.hot.dispose(() => removeViewportListeners?.());

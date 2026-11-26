@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, MessageCircle, MessageSquarePlus, MoreHorizontal, Pencil, Quote, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, MessageCircle, MessageSquarePlus, MoreHorizontal, Pencil, Quote, RotateCcw, Send, Sparkles, Trash2, X } from 'lucide-react';
 import type { Anchor, Message, Thread } from '../types';
 import { IconButton } from './UI';
 import FloatingMenu from './FloatingMenu';
@@ -14,6 +14,7 @@ interface Props {
   onEdit: (id: string, messageId: string, text: string) => void;
   onRequestSelection: () => void;
   mobile?: boolean; hidden?: boolean; onLocate?: (thread: Thread) => void;
+  mode?: 'comments' | 'ai'; onMode?: (mode: 'comments' | 'ai') => void; ai?: ReactNode;
 }
 function date(value: number) { return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(value); }
 function Avatar({ author }: { author: string }) { return <span className="avatar" aria-hidden="true">{[...author.trim()][0] || '我'}</span>; }
@@ -40,8 +41,9 @@ export default function Comments(props: Props) {
   useEffect(() => { setNewText(''); if (props.draft) { setFilter('open'); requestAnimationFrame(() => draftRef.current?.focus()); } }, [props.draft]);
   useEffect(() => { setReply(''); setConfirmDelete(null); const active = props.threads.find(t => t.id === props.active); if (active) { setFilter(active.resolved ? 'resolved' : 'open'); setTimeout(() => panelRef.current?.querySelector(`[data-thread-id="${props.active}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30); } }, [props.active]);
   function navigate(direction: number) { const index = threads.findIndex(t => t.id === props.active); const next = threads[(index + direction + threads.length) % threads.length]; if (next) props.onSelect(next); }
-  return <aside ref={asideRef} id="comments-panel" className="comments-panel" hidden={props.hidden} tabIndex={props.mobile ? -1 : undefined} role={props.mobile ? 'dialog' : undefined} aria-modal={props.mobile && !props.hidden ? true : undefined} aria-label="评论面板">
-    <div className="comments-heading"><h2><MessageCircle size={17}/>旁注<span>{props.threads.length}</span></h2><IconButton label="关闭评论面板" onClick={props.onClose}><X size={16}/></IconButton></div>
+  return <aside ref={asideRef} id="comments-panel" className={`comments-panel ${props.mode === 'ai' ? 'right-panel-ai' : ''}`} hidden={props.hidden} tabIndex={props.mobile ? -1 : undefined} role={props.mobile ? 'dialog' : undefined} aria-modal={props.mobile && !props.hidden ? true : undefined} aria-label={props.mode === 'ai' ? 'AI 对话面板' : '评论面板'}>
+    <div className="comments-heading">{props.onMode ? <div className="right-panel-tabs" role="tablist" aria-label="阅读辅助"><button role="tab" aria-selected={props.mode !== 'ai'} onClick={() => props.onMode?.('comments')}><MessageCircle size={16}/>旁注<span>{props.threads.length}</span></button><button role="tab" aria-selected={props.mode === 'ai'} onClick={() => props.onMode?.('ai')}><Sparkles size={15}/>AI 对话</button></div> : <h2><MessageCircle size={17}/>旁注<span>{props.threads.length}</span></h2>}<IconButton label={props.mode === 'ai' ? '关闭 AI 对话面板' : '关闭评论面板'} onClick={props.onClose}><X size={16}/></IconButton></div>
+    <div className="comment-content" hidden={props.mode === 'ai'}>
     <p className="comments-subtitle">在文字旁，留下你的思考。</p>
     <div className="comment-filter"><div className="comment-filter-tabs"><button className={filter === 'open' ? 'active' : ''} onClick={() => setFilter('open')}>进行中<span>{openCount}</span></button><button className={filter === 'resolved' ? 'active' : ''} onClick={() => setFilter('resolved')}>已解决<span>{props.threads.length - openCount}</span></button><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>全部</button></div><div className="comment-navigation"><IconButton label="上一条评论" disabled={!threads.length} onClick={() => navigate(-1)}><ArrowUp size={13}/></IconButton><IconButton label="下一条评论" disabled={!threads.length} onClick={() => navigate(1)}><ArrowDown size={13}/></IconButton></div></div>
     <div className="comments-scroll" ref={panelRef}>
@@ -58,6 +60,8 @@ export default function Comments(props: Props) {
       {!threads.length && !props.draft && <div className="comments-empty"><div className="empty-comment-art"><span className="art-line one"/><span className="art-line two"/><MessageSquarePlus size={25}/><span className="art-dot"/></div><h3>{filter === 'resolved' ? '还没有已解决的讨论' : '每个想法，都有落脚处'}</h3><p>{filter === 'resolved' ? '讨论结束后，点击「标记解决」。' : <>选中正文中的一段文字，<br/>为它写下第一条旁注。</>}</p>{filter !== 'resolved' && <button className="subtle-button" onClick={props.onRequestSelection}><PlusIcon/>添加旁注</button>}<span className="shortcut-hint">⌘ ⇧ M</span></div>}
     </div>
     <div className="comments-footer"><span className="status-dot"/>{isCloud ? '批注自动同步到云端' : '批注自动保存到本地'}</div>
+    </div>
+    {props.ai && <div className="ai-chat-content" hidden={props.mode !== 'ai'}>{props.ai}</div>}
   </aside>;
 }
 function PlusIcon() { return <span className="plain-plus">+</span>; }

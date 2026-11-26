@@ -70,6 +70,19 @@ CREATE TABLE IF NOT EXISTS document_assets (
     content BLOB NOT NULL,
     PRIMARY KEY (document_id, name)
 );
+CREATE TABLE IF NOT EXISTS ai_skills (
+    id TEXT PRIMARY KEY,
+    metadata TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_chat_turns (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    document_id TEXT NOT NULL REFERENCES documents(id),
+    created_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_chat_document ON ai_chat_turns(document_id, created_at, id);
+CREATE INDEX IF NOT EXISTS ai_chat_updates ON ai_chat_turns(document_id, sequence);
 PRAGMA user_version = 1;
 `)
 	if err != nil {
