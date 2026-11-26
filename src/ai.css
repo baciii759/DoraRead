@@ -1,0 +1,44 @@
+.ai-modal { width: 740px; padding: 24px 28px; }
+.ai-context { margin: 22px 0 18px; }
+.ai-context > span { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 11px; }
+.ai-context blockquote { border-left: 2px solid var(--comment); padding: 10px 14px; margin: 10px 0 0; background: var(--panel); color: var(--secondary); font-size: 12px; line-height: 1.8; max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-question-form > label { display: block; font-size: 12px; color: var(--secondary); margin-bottom: 10px; }
+.ai-question-form > textarea { width: 100%; resize: vertical; min-height: 86px; max-height: 180px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); font-size: 13px; line-height: 1.8; }
+.ai-question-form > textarea:focus { border-color: var(--accent); }
+.ai-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+.ai-suggestions button { padding: 7px 10px; border-radius: 6px; color: var(--secondary); background: var(--panel); border: 1px solid var(--line); font-size: 10px; }
+.ai-suggestions button:hover { color: var(--accent); border-color: var(--accent); }
+.ai-compose-actions { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
+.ai-model { min-width: 0; display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 10px; }
+.ai-model select { max-width: 100%; font: inherit; font-size: 12px; min-height: 38px; background: var(--paper); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 24px 7px 10px; }
+.ai-compose-actions > button { flex-shrink: 0; min-height: 38px; }
+.ai-error { display: flex; align-items: center; gap: 12px; color: var(--danger); font-size: 12px; line-height: 1.8; background: color-mix(in srgb, var(--danger) 7%, var(--surface)); padding: 10px 12px; border-radius: 7px; margin-top: 16px; }
+.ai-error > span { flex: 1; }
+.ai-error button { display: flex; gap: 5px; align-items: center; flex-shrink: 0; color: var(--secondary); }
+.ai-history { color: var(--secondary); font-size: 12px; margin-top: 18px; line-height: 1.8; }
+.ai-history summary { cursor: pointer; }
+.ai-history > div { margin-top: 12px; padding: 12px; background: var(--panel); border-radius: 6px; }
+.ai-history p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
+.ai-answer { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 18px; }
+.ai-answer-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--accent); font-size: 12px; margin-bottom: 18px; }
+.ai-answer-heading > span { display: flex; align-items: center; gap: 6px; }
+.ai-answer-heading > span:last-child { font-size: 10px; color: var(--muted); }
+.ai-answer > article { font-size: 14px; line-height: 1.9; min-height: 20px; }
+.ai-result-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
+.ai-result-actions > button { min-height: 38px; font-size: 11px; }
+.ai-note { font-size: 10px; color: var(--muted); line-height: 1.8; margin-top: 20px; }
+@media (max-width: 900px) {
+  [data-platform="web"] .ai-modal { padding: 20px 16px; }
+  [data-platform="web"] .ai-question-form > textarea,
+  [data-platform="web"] .ai-model select { font-size: 16px; }
+  [data-platform="web"] .ai-model { max-width: calc(100% - 112px); }
+  [data-platform="web"] .ai-model select { width: 100%; min-height: 44px; padding-right: 20px; }
+  [data-platform="web"] .ai-suggestions button { min-height: 40px; font-size: 12px; }
+  [data-platform="web"] .ai-compose-actions > button { min-height: 44px; padding: 10px 12px; font-size: 13px; }
+  [data-platform="web"] .ai-context blockquote { font-size: 13px; max-height: 105px; }
+  [data-platform="web"] .ai-answer > article { font-size: 15px; }
+  [data-platform="web"] .ai-result-actions { justify-content: stretch; }
+  [data-platform="web"] .ai-result-actions > button { min-height: 44px; flex: 1 1 auto; font-size: 12px; }
+  [data-platform="web"] .ai-note { font-size: 11px; }
+  [data-platform="web"] .ai-error button { min-height: 44px; }
+}

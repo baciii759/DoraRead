@@ -1,0 +1,198 @@
+# 墨读 Folio
+
+Markdown 阅读与批注工具，提供 macOS App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，两端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
+
+## 开始阅读
+
+- Web：访问部署时配置的 `FOLIO_ORIGIN`。
+- Mac App：`release/mac-arm64/墨读 Folio.app`，适用于 Apple 芯片 Mac。
+- 安装镜像：`release/Folio-2.0.0-arm64.dmg`。
+- 当前部署的登录信息位于本机 `private/登录信息.txt`。凭据不会打进安装包或 Web 静态文件。
+
+![Markdown 阅读与选区批注演示](docs/screenshots/folio-light.png)
+
+App 从不入库的本机配置读取 HTTPS 服务地址。迁移后的本机已保存登录会话；在其他 Mac 或浏览器首次使用时，需要登录。
+
+## 手机阅读
+
+在手机浏览器打开同一个 Web 地址，使用原账号登录。手机和平板窄屏使用底部的「书库、目录、阅读、旁注、设置」导航。书库和旁注以面板展开，点击关闭、遮罩或「阅读」返回正文；选择目录标题、书签或评论引文后会定位到正文。
+
+长按正文并调整选区后，底部浮动工具提供评论、AI 提问、书签和复制。评论与回复自动同步；编辑源文后点击「保存」同步正文。手机上的面板开关仅影响当前页面，不会改动桌面端的侧栏和旁注设置。横屏、屏幕安全区及可视区域变化均有适配；表格和代码在各自区域横向滚动。
+
+## 对选中文字提问
+
+选中文字后点击「提问」，填写问题并选择回答模型。回复逐段显示，可以停止生成或继续追问。问题只附带选区、少量前后文和最近问答，不会自动发送整份文档。
+
+- 「保存为旁注」将问题和回答挂到选区上，和普通评论一样保存到 CVM。
+- 「加入源文草稿」在文末加入引用、问题和回答，检查后点击「保存」同步；只读指南可保存旁注。
+- 回答在当前设备保留草稿。停止或中断的回答标为未完成，复制、保存和重新打开时仍可查看。
+
+调用复用 `integrations/openai-stream-service/` 中的 Responses API 流式实现和模型目录，源码随仓库提供。当前 CVM 无法直连 OpenAI，通过 SSH 加密连接调用这台 Mac 上的本地服务。API Key 仍保存在 Mac 的既有配置中，不进入浏览器、安装包或 CVM。AI 功能需要这台 Mac 在线；文件与评论服务独立运行在 CVM。
+
+## 功能
+
+- 文件：打开和导入 Markdown、多文件标签页、最近阅读、置顶，以及桌面端的拖放和 Finder 定位。
+- 阅读：标题目录、正文搜索、匹配项跳转、书签、阅读进度恢复和专注模式。
+- 排版：浅色、深色、暖纸与跟随系统，支持字体、字号、行距和正文宽度设置。
+- Markdown：CommonMark、表格、任务列表、删除线、自动链接、脚注、代码高亮、代码复制、KaTeX 公式和 Mermaid 图。
+- 评论：选区引文、正文高亮、定位标记、回复、编辑、删除、解决与重新打开，支持跨段落选区。
+- 源文：查看、编辑、保存和创建副本；版本冲突时保留草稿并提示检查。
+- 导出：PDF、HTML、打印和批注 JSON。桌面端使用原生对话框；Web PDF 使用浏览器的「打印 → 存为 PDF」。
+- 同步：文件正文、评论及回复、解决状态、书签、最近阅读和偏好设置共用远端资料库。
+
+最近文件菜单、评论菜单和主菜单使用独立浮层，支持边缘避让、方向键和 Escape，不随列表被裁切，也不会因展开而增加列表滚动条。
+
+## 同步行为
+
+App 和 Web 打开文件后从 CVM 拉取正文及批注。源文需要点击「保存」或按 `⌘S` 上传；评论、回复和书签修改自动上传。页面可见时约每 2 秒检查远端变化，恢复到前台时也会检查。
+
+桌面端导入的可写 Markdown 会保留与原文件的关联。App 运行期间，外部编辑器保存关联文件后会上传正文；App 关闭期间的本地变化会在下次启动时检查。Web 修改正文后，运行中的 App 会将更新回写到关联文件。原文件丢失时，仍可读取云端副本。
+
+如果本地文件与云端从同一版本各自发生修改，App 会保留本地内容为草稿并提示冲突。源文草稿记录原始版本，过期草稿不能直接覆盖较新的云端正文；可检查后重新载入，或用「另存为」创建副本。独立新增的评论和回复由服务端合并，同一条内容的冲突会报告错误。
+
+断网时，已打开页面中的未同步批注保留在当前设备，恢复连接后重试；源文草稿也在当前设备保留。未同步内容需要保留当前浏览器或 App 的站点数据。首次加载 App 和读取云端资料需要网络，暂不支持完整离线资料库。
+
+评论通过「引文 + 前后文 + 文本位置」定位。原文修改后会重新匹配；无法匹配时保留评论并提示引文变化。
+
+## 图片与文件限制
+
+- 支持 UTF-8 文件，扩展名为 `.md`、`.markdown`、`.mdown`、`.mkd` 和 `.txt`；单份正文上限为 20 MB。
+- 桌面端导入时收集文档目录及其子目录中的引用图片。Web 导入时，需要同时选择 Markdown 和引用图片。每份文档最多导入 100 张、合计 20 MB 的图片。
+- 支持 PNG、JPEG、GIF、WebP、AVIF、SVG、BMP 和 ICO；禁止上级目录及越界符号链接。
+- 云端保留导入时上传的图片。后续新增或替换本地图片不会单独自动上传。
+- 任务列表在阅读视图中只读，可在源文中修改。
+- PDF 和 HTML 导出包含正文；评论与书签使用独立的 `.folio.json` 文件导出。公式导出使用 MathML，效果可能与阅读界面的 KaTeX 不同。
+- 当前为单账号个人资料库，没有多人权限管理或逐字符协同编辑。
+
+## 本地开发与验证
+
+需要 Node.js 22.12 或更新版本，以及 Go 1.26 或更新版本。安装依赖并启动本地桌面开发模式：
+
+```bash
+npm ci
+npm run dev
+```
+
+开发模式默认使用本地资料库。通过 `FOLIO_DATA_DIR` 指定独立资料目录，可以避免与日常使用的数据混用。
+
+编译服务端测试程序并运行检查：
+
+```bash
+npm test
+npm run build
+cd server
+go test ./...
+go build -buildvcs=false -o ../deploy/folio-server-local .
+cd ..
+npm run test:e2e
+```
+
+验证覆盖 Node 单元测试、Go 服务端测试和界面测试。服务端用例包含 SQLite 迁移、历史版本保留、事务失败回滚、重启读取、图片复制与备份。云端用例覆盖双向文件与评论同步、断网重连、源文冲突、服务重启、图片导入和关联本地文件回写。移动端覆盖触控选区、面板导航、横竖屏、短可视区域、AI 模型切换、停止生成和问答保存；菜单回归检查裁切、滚动尺寸、边缘避让与键盘操作。自动化测试使用临时资料库和模拟 AI 服务，不会修改正式资料或调用付费模型。
+
+移动端测试使用 Chrome 触屏模拟和 Playwright WebKit。首次运行前执行 `npx playwright install webkit`。macOS 14 使用 Playwright 提供的冻结版 WebKit 与固定的兼容驱动，不能视为最新 Safari 或真实手机验收。
+
+生成 App 并签名：
+
+```bash
+npm run package
+```
+
+当前使用本地 ad-hoc 签名，未配置 Apple Developer ID 签名和公证。打包前可将 `electron/cloud-default.example.json` 复制为 `electron/cloud-default.json` 并配置服务地址；后者已被 Git 忽略。本地 App 资料目录中的 `cloud.json` 可以覆盖打包配置。没有服务地址时使用本地模式。配置仅允许 HTTPS，回环地址可用 HTTP 进行开发。
+
+线上验证与迁移脚本从 `FOLIO_CLOUD_URL` 环境变量或本机 App 的 `cloud.json` 读取地址。仓库只提供示例地址，不包含实际部署地址。
+
+## CVM 部署与运维
+
+前端由 Vite 构建，Go 服务提供静态页面和 JSON API；Caddy 提供 HTTPS。Go 服务绑定 `127.0.0.1:4387`，公网入口为 80/443。两个 systemd 服务均启用开机启动和失败重启。
+
+| 位置 | 用途 |
+| --- | --- |
+| `/opt/folio/current` | 当前发布目录的符号链接 |
+| `/opt/folio/releases/` | 各次发布的二进制和静态文件 |
+| `/var/lib/folio/folio.db` | 正文、历史版本、评论、书签、图片和阅读状态 |
+| `/var/lib/folio/account.json` | 账号认证配置，不进入仓库 |
+| `/var/lib/folio-caddy/` | TLS 证书和续期状态 |
+| `/var/backups/folio/` | 更新前的数据备份 |
+| `/opt/folio/Caddyfile` | 公网 HTTPS 配置 |
+| `/etc/folio/folio.env` | 实际服务地址，仅保存在服务器上 |
+
+首次安装前，将 `deploy/folio.env.example` 复制到服务器的 `/etc/folio/folio.env`，填入实际的 `FOLIO_ORIGIN` 和 `FOLIO_HOST`，并设置文件权限为 `0600`。两个 systemd 服务通过 `EnvironmentFile` 读取配置；Caddy 模板使用 `{$FOLIO_HOST}`，应用服务使用 `${FOLIO_ORIGIN}`。
+
+Caddy 自动申请并续期证书。`default_sni {$FOLIO_HOST}` 用于兼容访问 IP 时不发送 SNI 的客户端。不要在更新静态文件时删除证书状态目录。
+
+查看服务状态与日志：
+
+```bash
+systemctl status folio folio-caddy
+journalctl -u folio -n 80 --no-pager
+journalctl -u folio-caddy -n 80 --no-pager
+curl -fsS "${FOLIO_ORIGIN}/api/health"
+```
+
+服务端跨平台构建不依赖远端 Node.js 或 glibc 更新：
+
+```bash
+cd server
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o ../deploy/folio-server .
+cd ..
+COPYFILE_DISABLE=1 tar -czf deploy/folio-web.tar.gz dist examples deploy/Caddyfile deploy/folio.service deploy/folio-caddy.service deploy/update-remote.sh deploy/ai.json
+```
+
+上传 `folio-server` 和 `folio-web.tar.gz` 到 CVM 的 `/tmp/` 后，在 CVM 执行本项目的 `deploy/update-remote.sh`。更新脚本先准备新目录，再停服务并备份数据，切换目录后重新启动并检查健康状态。更新失败时恢复旧发布目录；不要为代码回滚覆盖现有用户资料库。
+
+### AI 连接
+
+CVM 的 `/var/lib/folio/ai.json` 指向 `http://127.0.0.1:18787`，仅通过本机回环端口访问加密转发。`/api/ai/models` 和 `/api/ai/ask` 要求登录，提问接口还检查文档版本、模型、输入长度和并发数量。生成过程中不持有资料库锁；关闭请求会向上游传递取消操作。
+
+Mac 上的 `com.folio.ai-bridge` LaunchAgent 在用户登录后启动，连接中断时由 launchd 重新启动。服务调用配置目录中的 `openai-stream-service/app.js`，在 `127.0.0.1:18788` 监听；SSH 只在 CVM 回环地址开放转发端口。桥接配置位于 `~/.config/folio-ai-bridge/`，日志位于 `~/Library/Logs/folio-ai-bridge/`。移动项目目录后需要重新安装 LaunchAgent。
+
+首次克隆后，安装仓库内 AI 服务的依赖，并在 `~/.config/openai-stream-service/api-key` 配置 OpenAI API Key。密钥文件权限应为 `0600`。安装或更新连接时，提供 SSH 密钥和已核验的主机指纹文件：
+
+```bash
+npm --prefix integrations/openai-stream-service ci
+FOLIO_SSH_TARGET=deploy-user@your-server node scripts/install-ai-bridge.mjs /path/to/ssh-key.pem /path/to/known_hosts
+```
+
+安装脚本使用 `~/.config/openai-stream-service/api-key`，将 SSH 密钥副本保存在权限为 `0700` 的配置目录中，密钥文件权限为 `0600`。SSH 目标写入同一私有目录的 `config.json`，不硬编码在脚本中。默认使用仓库内的 AI 服务；第三个参数可以指定已有 `openai-stream-service` 目录。已安装服务继续使用原配置，上传代码不会重启服务。
+
+## 数据与迁移
+
+本机资料目录为 `~/Library/Application Support/墨读 Folio/`：
+
+- `cloud.json`：服务地址与本地文件关联，不含密码。
+- `cloud-auth.json`：迁移时生成的一次性会话，首次启动后删除。
+- Electron 站点存储：登录 Cookie、未同步批注和源文草稿。
+- `library.json` 及 `.bak`：迁移前的本地资料库，保留用于恢复；云端模式的批注以 CVM 为准。
+
+迁移使用 `node scripts/migrate-cloud.mjs`，需要先退出旧 App。脚本读取 `private/cloud-account.json`，备份本地资料和正文，再上传文件、完整评论、书签、最近阅读和设置。上传后回读比较正文与批注，不匹配时停止，避免直接覆盖已有云端修改。迁移结果记录在 `private/cloud-migration.json`，本地备份位于 `backups/local-*/`。
+
+迁移完成后使用以下命令验证已打包 App 和真实 Web 服务：
+
+```bash
+node scripts/verify-cloud.mjs
+```
+
+验证使用临时桌面资料目录，确认默认 HTTPS 地址、身份认证、迁移评论和菜单滚动尺寸。`scripts/smoke-packaged.mjs` 保留用于旧版纯本地 App，不能替代云端验证。
+
+服务端唯一的文档存储为 `/var/lib/folio/folio.db`。`documents` 表保存文档元信息和完整批注状态，`document_versions` 表保存按 SHA256 标识的正文历史，`document_assets` 表保存图片，`library_state` 表保存最近阅读、设置和设备会话。正文与批注通过同一个 SQLite 事务提交，启用 WAL 和完整同步。
+
+升级时自动读取旧 `library.json` 和文档目录，将所有正文版本、图片及批注一次性迁入数据库。只有完整迁移成功后才提交，失败时保留原始文件以便修复重试；数据库已经初始化后，不再从旧 JSON 恢复或覆盖数据。核对迁移结果后，可把旧文件归档到服务器备份目录。
+
+登录后可访问 `/api/backup` 下载从数据库导出的当前正文、图片和资料库 ZIP。完整恢复还需要服务器上的 `account.json`；操作系统级备份应先停止服务后备份整个 `/var/lib/folio/`，或使用 SQLite 在线备份接口，不能在运行中只复制 `folio.db` 而遗漏 WAL。
+
+## 项目结构
+
+```text
+electron/       原生窗口、文件关联、菜单、IPC 和本地资料库
+src/cloud/      登录与跨端同步桥接
+src/components/ 阅读器、侧栏、评论与设置
+src/lib/        Markdown 渲染、选区定位与导出
+server/         Go 资料库、认证、版本检查与合并
+deploy/         Caddy、systemd 和更新脚本
+integrations/   随仓库提供的 OpenAI 流式服务源码
+examples/       使用指南、语法示例与资料说明
+tests/          单元、桌面、Web 同步与菜单回归测试
+scripts/        构建、签名、迁移与线上验证
+```
+
+Markdown 渲染内容经过清理。桌面主窗口启用沙箱和上下文隔离，仅允许可信云端来源调用限定的原生接口。API 使用登录认证、HttpOnly Cookie、Origin 与请求头校验，正文和图片接口均要求登录。

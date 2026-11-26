@@ -1,0 +1,123 @@
+import { basename, extname } from 'node:path';
+
+const maxBytes = 20 * 1024 * 1024;
+const maxFiles = 8;
+const formats = new Map(Object.entries({
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.webm': 'audio/webm',
+}));
+
+export class RequestError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function readBody(request) {
+  const tooLarge = () => new RequestError(413, 'body_too_large', '请求超过 20 MiB，请压缩附件或分次发送。');
+  if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBytes) throw tooLarge();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function checkFile(file) {
+  if (!(file instanceof File) || !file.size) {
+    throw new RequestError(400, 'empty_file', '请选择有内容的附件。');
+  }
+  const name = basename(file.name.replaceAll('\\', '/'));
+  const mime = formats.get(extname(name).toLowerCase());
+  if (!mime) {
+    throw new RequestError(415, 'unsupported_file', '附件格式不受支持，请选择图片、PDF 或语音文件。');
+  }
+  return { file, name, mime };
+}
+
+export async function readInput(request) {
+  const header = request.headers['content-type'] ?? '';
+  const type = header.split(';')[0].trim().toLowerCase();
+  if (!['application/json', 'multipart/form-data'].includes(type)) {
+    throw new RequestError(415, 'unsupported_media_type', '请使用 JSON 或 multipart/form-data 发送请求。');
+  }
+  const body = await readBody(request);
+  let prompt;
+  let model;
+  let files = [];
+  if (type === 'application/json') {
+    let json;
+    try {
+      json = JSON.parse(body.toString('utf8'));
+    } catch {
+      throw new RequestError(400, 'invalid_json', '请求中的 JSON 格式有误。');
+    }
+    if (!json || typeof json !== 'object' || Array.isArray(json) || Object.keys(json).some(k => !['prompt', 'model'].includes(k))) {
+      throw new RequestError(400, 'invalid_fields', 'JSON 请求接受 prompt 和 model 字段。带附件时请使用 multipart/form-data。');
+    }
+    prompt = json.prompt;
+    model = json.model;
+  } else {
+    let form;
+    try {
+      form = await new Response(body, { headers: { 'Content-Type': header } }).formData();
+    } catch {
+      throw new RequestError(400, 'invalid_form', '附件表单格式有误，请重新选择文件并发送。');
+    }
+    if ([...form.keys()].some(k => !['prompt', 'model', 'files'].includes(k)) ||
+        form.getAll('prompt').length > 1 || form.getAll('model').length > 1) {
+      throw new RequestError(400, 'invalid_fields', '表单可包含一个 prompt、一个 model 和多个 files 字段。');
+    }
+    prompt = form.get('prompt') ?? '';
+    model = form.get('model') ?? undefined;
+    const attachments = form.getAll('files');
+    if (attachments.length > maxFiles) {
+      throw new RequestError(400, 'too_many_files', '每次最多发送 8 个附件。');
+    }
+    files = attachments.map(checkFile);
+  }
+  if (prompt !== undefined && typeof prompt !== 'string') {
+    throw new RequestError(400, 'invalid_prompt', 'prompt 必须是文本。');
+  }
+  prompt = (prompt ?? '').trim();
+  if (!prompt && !files.length) {
+    throw new RequestError(400, 'empty_input', '请输入问题或添加附件。');
+  }
+  return { prompt, files, model };
+}
+
+export async function makeContent({ prompt, files }, client, transcriptionModel, signal) {
+  const content = [];
+  if (prompt) content.push({ type: 'input_text', text: prompt });
+  for (const { file, name, mime } of files) {
+    signal.throwIfAborted();
+    if (mime.startsWith('audio/')) {
+      const transcription = await client.audio.transcriptions.create({
+        model: transcriptionModel,
+        file: new File([file], name, { type: mime }),
+        response_format: 'json',
+      }, { signal });
+      if (!transcription.text?.trim()) {
+        throw new RequestError(422, 'empty_transcript', '未识别到语音，请检查录音内容后重试。');
+      }
+      content.push({ type: 'input_text', text: '语音附件「' + name + '」的转写\n' + transcription.text });
+      continue;
+    }
+    const encoded = Buffer.from(await file.arrayBuffer()).toString('base64');
+    const url = 'data:' + mime + ';base64,' + encoded;
+    if (mime === 'application/pdf') {
+      content.push({ type: 'input_file', filename: name, file_data: url });
+    } else {
+      content.push({ type: 'input_text', text: '图片附件「' + name + '」' });
+      content.push({ type: 'input_image', image_url: url, detail: 'auto' });
+    }
+  }
+  return content;
+}

@@ -1,0 +1,88 @@
+{
+  "name": "folio-reader",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "墨读 Folio — 有留白的 Markdown 阅读与批注",
+  "author": "Folio",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "tsc -b && vite build",
+    "start": "electron .",
+    "test": "node --experimental-strip-types --test tests/core.test.cjs tests/anchors.test.mjs",
+    "test:e2e": "playwright test",
+    "package": "npm run build && electron-builder --mac dir --arm64 && node scripts/sign.mjs",
+    "icon": "swift scripts/icon.swift",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "dependencies": {
+    "dompurify": "^3.3.0",
+    "highlight.js": "^11.11.1",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.577.0",
+    "markdown-it": "^15.0.3",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "markdown-it-texmath": "^1.0.0",
+    "mermaid": "^12.3.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/markdown-it": "^14.1.2",
+    "@types/markdown-it-footnote": "^3.0.4",
+    "@types/node": "^22.19.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "45.4.1",
+    "electron-builder": "^26.18.0",
+    "playwright-webkit-legacy": "npm:playwright-core@1.58.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8"
+  },
+  "build": {
+    "appId": "com.folio.reader",
+    "productName": "墨读 Folio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "examples/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "public/icon.icns",
+      "identity": null
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown",
+          "mdown",
+          "mkd",
+          "txt"
+        ],
+        "name": "Markdown",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "^11.0.1"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.1"
+    }
+  }
+}
