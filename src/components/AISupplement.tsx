@@ -53,11 +53,13 @@ export default function AISupplement({ context, result, skillIds, model, dirty, 
     <div className="ai-answer-heading"><span><Sparkles size={15}/>结合全文整理补充</span></div>
     <p className="ai-note">读取当前文档全文，检查重复内容和所属章节。生成预览后再保存。</p>
     {dirty && <p className="ai-error" role="alert">源文有未保存的修改，请先保存，再重新打开提问窗口整理补充。</p>}
-    <div className="ai-supplement-options">
+    <div className="ai-supplement-controls"><div className="ai-supplement-options">
       <label><span>补充方式</span><StyledSelect aria-label="补充方式" value={mode} disabled={loading || generating || saving} onChange={event => { const next = event.target.value as SupplementMode; setMode(next); setTargetId(next === 'new' ? 'root' : sections[0]?.id || ''); setPreview(null); }}><option value="auto">智能归类</option><option value="new">新增问题</option><option value="existing">补充已有问题</option></StyledSelect></label>
       {mode !== 'auto' && <label><span>{mode === 'new' ? '所属章节' : '补充到'}</span><StyledSelect aria-label="补充目标" value={targetId} disabled={loading || generating || saving} onChange={event => { setTargetId(event.target.value); setPreview(null); }}>{mode === 'new' && <option value="root">文档末尾</option>}{!targets.length && mode === 'existing' && <option value="">文档中没有标题</option>}{targets.map(section => <option key={section.id} value={section.id}>{'　'.repeat(Math.min(section.level - 1, 3))}{section.title}</option>)}</StyledSelect></label>}
     </div>
-    {generating ? <button className="subtle-button" onClick={() => active.current?.abort()}><Square size={13}/>停止整理</button> : <button className="subtle-button" disabled={dirty || loading || saving || !result.complete || mode === 'existing' && !targets.length} onClick={() => void generate()}><Sparkles size={14}/>{preview ? '重新生成预览' : loading ? '读取文档结构…' : '生成补充预览'}</button>}
+    <div className="ai-supplement-actions">
+      {generating ? <button className="subtle-button" onClick={() => active.current?.abort()}><Square size={13}/>停止整理</button> : <button className="subtle-button" disabled={dirty || loading || saving || !result.complete || mode === 'existing' && !targets.length} onClick={() => void generate()}><Sparkles size={14}/>{preview ? '重新生成预览' : loading ? '读取文档结构…' : '生成补充预览'}</button>}
+    </div></div>
     {generating && <p className="ai-note" role="status"><Loader2 size={13} className="spin"/>正在结合全文整理…</p>}
     {error && <div className="ai-error" role="alert"><span>{error}</span></div>}
     {preview && <div className="ai-supplement-preview">
