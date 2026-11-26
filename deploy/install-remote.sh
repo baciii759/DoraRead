@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [ ! -s /etc/folio/folio.env ]; then
+    echo 'Configure /etc/folio/folio.env from deploy/folio.env.example before installing.' >&2
+    exit 1
+fi
 chmod 0755 /tmp/caddy /tmp/folio-server
 /tmp/caddy version
 /tmp/folio-server -h
@@ -14,6 +18,9 @@ ln -sfn /opt/folio/releases/2.0.0 /opt/folio/current
 install -m 0644 /opt/folio/current/deploy/Caddyfile /opt/folio/Caddyfile
 install -m 0644 /opt/folio/current/deploy/folio.service /etc/systemd/system/folio.service
 install -m 0644 /opt/folio/current/deploy/folio-caddy.service /etc/systemd/system/folio-caddy.service
+set -a
+source /etc/folio/folio.env
+set +a
 /opt/folio/bin/caddy validate --config /opt/folio/Caddyfile --adapter caddyfile
 systemctl daemon-reload
 systemctl enable folio-caddy

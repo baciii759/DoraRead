@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 import { expect } from '@playwright/test';
+import { cloudEndpoint } from './cloud-endpoint.mjs';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const endpoint = process.env.FOLIO_CLOUD_URL || 'https://119.29.131.73';
+const endpoint = await cloudEndpoint();
 const credentials = JSON.parse(await fs.readFile(path.join(project, 'private/cloud-account.json'), 'utf8'));
 const login = await fetch(endpoint+'/api/login', { method:'POST', headers:{'X-Folio-Request':'1','Content-Type':'application/json'}, body:JSON.stringify(credentials) });
 assert(login.ok, 'Cloud login failed');

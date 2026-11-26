@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=folio
 Group=folio
+EnvironmentFile=/etc/folio/folio.env
 Environment=HOME=/var/lib/folio-caddy
 Environment=XDG_DATA_HOME=/var/lib/folio-caddy/data
 Environment=XDG_CONFIG_HOME=/var/lib/folio-caddy/config

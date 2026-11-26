@@ -12,6 +12,14 @@ deploy/folio-server
 deploy/folio-server-local
 deploy/*.tar.gz
 server/data/
+/documents/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+electron/cloud-default.json
+deploy/folio.env
 .env
 .env.*
 !.env.example

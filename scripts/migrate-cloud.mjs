@@ -3,9 +3,10 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { cloudEndpoint } from './cloud-endpoint.mjs';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const endpoint = process.env.FOLIO_CLOUD_URL || 'https://119.29.131.73';
+const endpoint = await cloudEndpoint();
 const userData = process.env.FOLIO_MIGRATION_DATA || path.join(process.env.HOME, 'Library/Application Support/墨读 Folio');
 const credentials = JSON.parse(await fs.readFile(path.join(project, 'private/cloud-account.json'), 'utf8'));
 const login = await fetch(endpoint + '/api/login', { method: 'POST', headers: { 'X-Folio-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) });

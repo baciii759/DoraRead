@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -71,6 +73,8 @@ type Account struct {
 type Server struct {
 	mu                   sync.Mutex
 	data, static, origin string
+	db                   *sql.DB
+	pendingBlobs         map[blobKey][]byte
 	library              Library
 	account              Account
 	failures             map[string][]time.Time
@@ -140,62 +144,25 @@ func atomicJSON(file string, v any) error {
 	return nil
 }
 
-func atomicContent(file string, content []byte) error {
-	f, err := os.OpenFile(file+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err = f.Write(content); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(file+".tmp", file); err != nil {
-		return err
-	}
-	if dir, err := os.Open(filepath.Dir(file)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
-}
-func (s *Server) persist() error {
-	s.library.Sequence++
-	return atomicJSON(filepath.Join(s.data, "library.json"), &s.library)
-}
 func loadServer(data, static, origin string) (*Server, error) {
 	if err := os.MkdirAll(data, 0700); err != nil {
 		return nil, err
 	}
-	s := &Server{data: data, static: static, origin: strings.TrimRight(origin, "/"), failures: map[string][]time.Time{}}
-	file := filepath.Join(data, "library.json")
-	if err := readJSON(file, &s.library); err != nil {
-		if !os.IsNotExist(err) {
-			if e := readJSON(file+".bak", &s.library); e != nil {
-				return nil, fmt.Errorf("library and backup unreadable: %w", err)
-			}
-			if b, e := os.ReadFile(file); e == nil {
-				_ = os.WriteFile(file+fmt.Sprintf(".recovered-%d", now()), b, 0600)
-			}
-		} else {
-			s.library = Library{Version: 2, Documents: map[string]*Document{}, Prefs: defaultPrefs(), Recents: []Recent{}, Sessions: map[string]Session{}, DefaultSession: Session{Paths: []string{}}}
-		}
-	}
-	if s.library.Version != 2 || s.library.Documents == nil || s.library.Prefs == nil {
-		return nil, errors.New("unsupported library")
-	}
-	if s.library.Sessions == nil {
-		s.library.Sessions = map[string]Session{}
-	}
+	s := &Server{data: data, static: static, origin: strings.TrimRight(origin, "/"), failures: map[string][]time.Time{}, pendingBlobs: map[blobKey][]byte{}}
 	if err := readJSON(filepath.Join(data, "account.json"), &s.account); err != nil {
 		return nil, errors.New("account.json is missing; initialize the owner first")
 	}
+	db, err := openDatabase(data)
+	if err != nil {
+		return nil, err
+	}
+	s.db = db
+	if err = s.loadLibrary(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := s.configureAI(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
@@ -281,7 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Path == "/api/health" {
-			jsonResponse(w, 200, Object{"ok": true, "version": "2.0.0"})
+			jsonResponse(w, 200, Object{"ok": true, "version": "2.0.0", "storage": "sqlite"})
 			return
 		}
 		if r.URL.Path == "/api/login" {
@@ -298,15 +265,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		// Mutations commit the whole manifest atomically; restore memory on validation/I/O errors.
+		// SQLite commits metadata, annotations and bodies together. Restore staged
+		// state on validation/I/O errors, without reverting an already committed write.
 		before := Library{}
+		var beforeBlobs map[blobKey][]byte
 		if r.Method != "GET" {
 			before = clone(s.library)
+			beforeBlobs = maps.Clone(s.pendingBlobs)
 		}
 		value, err := s.api(w, r)
 		if err != nil {
-			if r.Method != "GET" {
+			if r.Method != "GET" && s.library.Sequence == before.Sequence {
 				s.library = before
+				s.pendingBlobs = beforeBlobs
 			}
 			code := 500
 			var api apiError
@@ -425,7 +396,7 @@ func (s *Server) document(id string) (*Document, error) {
 	return d, nil
 }
 func (s *Server) contents(d *Document) ([]byte, error) {
-	return os.ReadFile(filepath.Join(s.data, "documents", d.ID, d.Version+".md"))
+	return s.readBlob(d.ID, "content", d.Version)
 }
 func (s *Server) view(d *Document) (Object, error) {
 	b, e := s.contents(d)
@@ -685,13 +656,7 @@ func (s *Server) importDocument(input Import) (*Document, error) {
 		return nil, err
 	}
 	d := &Document{ID: randomToken(16), Name: input.Name, Title: titleFor(input.Name, input.Content), Version: version, Modified: now(), SourceKey: input.SourceKey, Assets: map[string]string{}, State: state, Revision: 1}
-	dir := filepath.Join(s.data, "documents", d.ID)
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return nil, e
-	}
-	if e := atomicContent(filepath.Join(dir, version+".md"), []byte(input.Content)); e != nil {
-		return nil, e
-	}
+	s.stageBlob(d.ID, "content", version, []byte(input.Content))
 	total := 0
 	if len(input.Assets) > 100 {
 		return nil, fail(400, "图片数量超过 100 张")
@@ -710,9 +675,7 @@ func (s *Server) importDocument(input Import) (*Document, error) {
 			return nil, fail(413, "图片总大小超过 20 MB")
 		}
 		file := digest(b) + path.Ext(name)
-		if e = atomicContent(filepath.Join(dir, file), b); e != nil {
-			return nil, e
-		}
+		s.stageBlob(d.ID, "asset", file, b)
 		d.Assets[name] = file
 	}
 	s.library.Documents[d.ID] = d
@@ -837,7 +800,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 				files[file] = file
 			}
 			for _, file := range files {
-				b, e := os.ReadFile(filepath.Join(s.data, "documents", d.ID, file))
+				var b []byte
+				var e error
+				if file == d.Version+".md" {
+					b, e = s.contents(d)
+				} else {
+					b, e = s.readBlob(d.ID, "asset", file)
+				}
 				if e != nil {
 					_ = z.Close()
 					return nil, nil
@@ -870,7 +839,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if !ok {
 			return nil, fail(404, "图片不存在")
 		}
-		b, e := os.ReadFile(filepath.Join(s.data, "documents", d.ID, file))
+		b, e := s.readBlob(d.ID, "asset", file)
 		if e != nil {
 			return nil, e
 		}
@@ -912,9 +881,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 					return nil, fail(413, "文档超过 20 MB")
 				}
 				version := digest([]byte(input.Content))
-				if e = atomicContent(filepath.Join(s.data, "documents", d.ID, version+".md"), []byte(input.Content)); e != nil {
-					return nil, e
-				}
+				s.stageBlob(d.ID, "content", version, []byte(input.Content))
 				d.Version = version
 				d.Title = titleFor(d.Name, input.Content)
 				d.Modified = now()
@@ -1006,13 +973,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			}
 			copy.Assets = clone(d.Assets)
 			for _, file := range d.Assets {
-				b, e := os.ReadFile(filepath.Join(s.data, "documents", d.ID, file))
+				b, e := s.readBlob(d.ID, "asset", file)
 				if e != nil {
 					return nil, e
 				}
-				if e = atomicContent(filepath.Join(s.data, "documents", copy.ID, file), b); e != nil {
-					return nil, e
-				}
+				s.stageBlob(copy.ID, "asset", file, b)
 			}
 			if e = s.persist(); e != nil {
 				return nil, e
@@ -1080,9 +1045,7 @@ func (s *Server) seed(examples string) error {
 		if found != nil {
 			version := digest(b)
 			if found.Version != version {
-				if err := atomicContent(filepath.Join(s.data, "documents", found.ID, version+".md"), b); err != nil {
-					return err
-				}
+				s.stageBlob(found.ID, "content", version, b)
 				found.Version = version
 				found.Modified = now()
 				found.Revision++
@@ -1115,6 +1078,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:4387", "Listen address")
 	examples := flag.String("examples", "../examples", "Bundled examples")
 	initialize := flag.Bool("init", false, "Read owner JSON from stdin")
+	migrateStorage := flag.Bool("migrate-storage", false, "Migrate document storage to SQLite and exit without serving requests")
 	flag.Parse()
 	if *initialize {
 		var v struct {
@@ -1133,6 +1097,11 @@ func main() {
 	s, e := loadServer(*data, *static, *origin)
 	if e != nil {
 		log.Fatal(e)
+	}
+	defer s.db.Close()
+	if *migrateStorage {
+		fmt.Printf("SQLite storage ready: %d documents\n", len(s.library.Documents))
+		return
 	}
 	if e = s.seed(*examples); e != nil {
 		log.Fatal(e)

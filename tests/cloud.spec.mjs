@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const origin = 'http://127.0.0.1:4388';
@@ -76,8 +77,14 @@ test.describe.serial('Web and desktop share the CVM library', () => {
     const exited = new Promise(resolve => server.once('exit', resolve)); server.kill(); await exited; startServer(); await ready(); await page.reload();
     await expect(page.locator('.markdown-body h1')).toHaveText('桌面修改后的资料'); await expect(page.locator('.thread-message')).toHaveCount(2); await expect(page.locator('.markdown-body')).toContainText('桌面已保存的新版本。');
     expect(errors).toEqual([]);
-    const library = JSON.parse(await readFile(path.join(directory, 'data/library.json'), 'utf8')); const doc = Object.values(library.documents).find(doc => doc.name === '云端资料.md'); expect(doc.state.comments[0].messages).toHaveLength(2);
-    await page.screenshot({ path: path.join(project, 'docs/screenshots/folio-cloud.png'), animations: 'disabled' });
+    const database = new DatabaseSync(path.join(directory, 'data/folio.db'), { readOnly: true });
+    try {
+      const docs = database.prepare('SELECT metadata FROM documents').all().map(row => JSON.parse(row.metadata));
+      const doc = docs.find(doc => doc.name === '云端资料.md'); expect(doc.state.comments[0].messages).toHaveLength(2);
+      const body = database.prepare('SELECT content FROM document_versions WHERE document_id=? AND version=?').get(doc.id, doc.version);
+      expect(Buffer.from(body.content).toString('utf8')).toContain('桌面已保存的新版本。');
+    } finally { database.close(); }
+    await page.screenshot({ path: test.info().outputPath('folio-cloud.png'), animations: 'disabled' });
   });
 
   test('retains an unsent comment locally and synchronizes it after reconnecting and reloading', async () => {

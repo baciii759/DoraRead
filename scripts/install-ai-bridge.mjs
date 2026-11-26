@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [keyFile, knownHosts, serviceDirectory = path.join(project, 'integrations/openai-stream-service')] = process.argv.slice(2);
+const sshTarget = process.env.FOLIO_SSH_TARGET;
 if (process.platform !== 'darwin' || !keyFile || !knownHosts) throw new Error('Usage on macOS: node scripts/install-ai-bridge.mjs <SSH key> <verified known_hosts> [openai-stream-service directory]');
+if (!sshTarget || sshTarget.startsWith('-') || /\s/.test(sshTarget)) throw new Error('Set FOLIO_SSH_TARGET to the SSH destination before installing.');
 await fs.access(path.join(serviceDirectory, 'app.js'));
 await fs.access(path.join(os.homedir(), '.config/openai-stream-service/api-key'));
 const config = path.join(os.homedir(), '.config/folio-ai-bridge');
@@ -16,7 +18,7 @@ for (const [source, destination] of [[keyFile, 'deploy.pem'], [knownHosts, 'know
   if (path.resolve(source) !== target) await fs.copyFile(source, target);
   await fs.chmod(target, 0o600);
 }
-await fs.writeFile(path.join(config, 'config.json'), JSON.stringify({ serviceDirectory: path.resolve(serviceDirectory) }), { mode: 0o600 });
+await fs.writeFile(path.join(config, 'config.json'), JSON.stringify({ serviceDirectory: path.resolve(serviceDirectory), sshTarget }), { mode: 0o600 });
 const logs = path.join(os.homedir(), 'Library/Logs/folio-ai-bridge');
 await fs.mkdir(logs, { recursive: true, mode: 0o700 });
 const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

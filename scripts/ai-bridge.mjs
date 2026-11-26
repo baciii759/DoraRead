@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 // Runs only on the owner's Mac. It reuses the referenced streaming implementation.
 const configDirectory = path.join(os.homedir(), '.config/folio-ai-bridge');
 const config = JSON.parse(await fs.readFile(path.join(configDirectory, 'config.json'), 'utf8'));
+const sshTarget = process.env.FOLIO_SSH_TARGET || config.sshTarget;
+if (typeof sshTarget !== 'string' || !sshTarget || sshTarget.startsWith('-') || /\s/.test(sshTarget)) throw new Error('Configure a valid sshTarget in the private AI bridge config.');
 const referenceRequire = createRequire(path.join(config.serviceDirectory, 'package.json'));
 const { default: OpenAI } = await import(pathToFileURL(referenceRequire.resolve('openai')).href);
 const { createApp } = await import(pathToFileURL(path.join(config.serviceDirectory, 'app.js')).href);
@@ -26,7 +28,7 @@ const ssh = spawn('/usr/bin/ssh', [
   '-NT', '-i', path.join(configDirectory, 'deploy.pem'), '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
   '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
   '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + path.join(configDirectory, 'known_hosts'),
-  '-R', '127.0.0.1:18787:127.0.0.1:18788', 'root@119.29.131.73',
+  '-R', '127.0.0.1:18787:127.0.0.1:18788', sshTarget,
 ], { stdio: ['ignore', 'ignore', 'inherit'] });
 let stopping = false;
 const stop = () => { if (stopping) return; stopping = true; ssh.kill('SIGTERM'); server.close(); setTimeout(() => process.exit(0), 1000).unref(); };

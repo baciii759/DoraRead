@@ -1,17 +1,17 @@
 # 墨读 Folio
 
-Markdown 阅读与批注工具，提供 macOS App 和 Web 版。2.0.0 使用 CVM 资料库保存文件、评论、书签和阅读设置，两端登录同一账号后使用同一份数据。
+Markdown 阅读与批注工具，提供 macOS App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，两端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
 
 ## 开始阅读
 
-- Web：<https://119.29.131.73>。
+- Web：访问部署时配置的 `FOLIO_ORIGIN`。
 - Mac App：`release/mac-arm64/墨读 Folio.app`，适用于 Apple 芯片 Mac。
 - 安装镜像：`release/Folio-2.0.0-arm64.dmg`。
 - 当前部署的登录信息位于本机 `private/登录信息.txt`。凭据不会打进安装包或 Web 静态文件。
 
 ![Markdown 阅读与选区批注演示](docs/screenshots/folio-light.png)
 
-App 默认连接上述 HTTPS 地址。迁移后的本机已保存登录会话；在其他 Mac 或浏览器首次使用时，需要登录。
+App 从不入库的本机配置读取 HTTPS 服务地址。迁移后的本机已保存登录会话；在其他 Mac 或浏览器首次使用时，需要登录。
 
 ## 手机阅读
 
@@ -66,7 +66,7 @@ App 和 Web 打开文件后从 CVM 拉取正文及批注。源文需要点击「
 
 ## 本地开发与验证
 
-需要 Node.js 22.12 或更新版本，以及 Go 1.25 或更新版本。安装依赖并启动本地桌面开发模式：
+需要 Node.js 22.12 或更新版本，以及 Go 1.26 或更新版本。安装依赖并启动本地桌面开发模式：
 
 ```bash
 npm ci
@@ -87,7 +87,7 @@ cd ..
 npm run test:e2e
 ```
 
-当前验证包含 11 项 Node 单元测试、10 项 Go 服务端测试和 24 项界面测试。云端用例覆盖双向文件与评论同步、断网重连、源文冲突、服务重启、图片导入和关联本地文件回写。移动端覆盖触控选区、面板导航、横竖屏、短可视区域、AI 模型切换、停止生成和问答保存；菜单回归检查裁切、滚动尺寸、边缘避让与键盘操作。自动化测试使用临时资料库和模拟 AI 服务，不会修改正式资料或调用付费模型。
+验证覆盖 Node 单元测试、Go 服务端测试和界面测试。服务端用例包含 SQLite 迁移、历史版本保留、事务失败回滚、重启读取、图片复制与备份。云端用例覆盖双向文件与评论同步、断网重连、源文冲突、服务重启、图片导入和关联本地文件回写。移动端覆盖触控选区、面板导航、横竖屏、短可视区域、AI 模型切换、停止生成和问答保存；菜单回归检查裁切、滚动尺寸、边缘避让与键盘操作。自动化测试使用临时资料库和模拟 AI 服务，不会修改正式资料或调用付费模型。
 
 移动端测试使用 Chrome 触屏模拟和 Playwright WebKit。首次运行前执行 `npx playwright install webkit`。macOS 14 使用 Playwright 提供的冻结版 WebKit 与固定的兼容驱动，不能视为最新 Safari 或真实手机验收。
 
@@ -97,7 +97,9 @@ npm run test:e2e
 npm run package
 ```
 
-当前使用本地 ad-hoc 签名，未配置 Apple Developer ID 签名和公证。`electron/cloud-default.json` 提供打包版默认服务地址，本地 `cloud.json` 可以覆盖这个地址。配置仅允许 HTTPS，回环地址可用 HTTP 进行开发。
+当前使用本地 ad-hoc 签名，未配置 Apple Developer ID 签名和公证。打包前可将 `electron/cloud-default.example.json` 复制为 `electron/cloud-default.json` 并配置服务地址；后者已被 Git 忽略。本地 App 资料目录中的 `cloud.json` 可以覆盖打包配置。没有服务地址时使用本地模式。配置仅允许 HTTPS，回环地址可用 HTTP 进行开发。
+
+线上验证与迁移脚本从 `FOLIO_CLOUD_URL` 环境变量或本机 App 的 `cloud.json` 读取地址。仓库只提供示例地址，不包含实际部署地址。
 
 ## CVM 部署与运维
 
@@ -107,12 +109,16 @@ npm run package
 | --- | --- |
 | `/opt/folio/current` | 当前发布目录的符号链接 |
 | `/opt/folio/releases/` | 各次发布的二进制和静态文件 |
-| `/var/lib/folio/` | 私有正文、图片、资料库和账号 |
+| `/var/lib/folio/folio.db` | 正文、历史版本、评论、书签、图片和阅读状态 |
+| `/var/lib/folio/account.json` | 账号认证配置，不进入仓库 |
 | `/var/lib/folio-caddy/` | TLS 证书和续期状态 |
 | `/var/backups/folio/` | 更新前的数据备份 |
 | `/opt/folio/Caddyfile` | 公网 HTTPS 配置 |
+| `/etc/folio/folio.env` | 实际服务地址，仅保存在服务器上 |
 
-Caddy 自动申请并续期 IP 证书。`default_sni 119.29.131.73` 用于兼容访问 IP 时不发送 SNI 的客户端。不要在更新静态文件时删除证书状态目录。
+首次安装前，将 `deploy/folio.env.example` 复制到服务器的 `/etc/folio/folio.env`，填入实际的 `FOLIO_ORIGIN` 和 `FOLIO_HOST`，并设置文件权限为 `0600`。两个 systemd 服务通过 `EnvironmentFile` 读取配置；Caddy 模板使用 `{$FOLIO_HOST}`，应用服务使用 `${FOLIO_ORIGIN}`。
+
+Caddy 自动申请并续期证书。`default_sni {$FOLIO_HOST}` 用于兼容访问 IP 时不发送 SNI 的客户端。不要在更新静态文件时删除证书状态目录。
 
 查看服务状态与日志：
 
@@ -120,7 +126,7 @@ Caddy 自动申请并续期 IP 证书。`default_sni 119.29.131.73` 用于兼容
 systemctl status folio folio-caddy
 journalctl -u folio -n 80 --no-pager
 journalctl -u folio-caddy -n 80 --no-pager
-curl -fsS https://119.29.131.73/api/health
+curl -fsS "${FOLIO_ORIGIN}/api/health"
 ```
 
 服务端跨平台构建不依赖远端 Node.js 或 glibc 更新：
@@ -144,10 +150,10 @@ Mac 上的 `com.folio.ai-bridge` LaunchAgent 在用户登录后启动，连接�
 
 ```bash
 npm --prefix integrations/openai-stream-service ci
-node scripts/install-ai-bridge.mjs /path/to/ssh-key.pem /path/to/known_hosts
+FOLIO_SSH_TARGET=deploy-user@your-server node scripts/install-ai-bridge.mjs /path/to/ssh-key.pem /path/to/known_hosts
 ```
 
-安装脚本使用 `~/.config/openai-stream-service/api-key`，将 SSH 密钥副本保存在权限为 `0700` 的配置目录中，密钥文件权限为 `0600`。默认使用仓库内的 AI 服务；第三个参数可以指定已有 `openai-stream-service` 目录。已安装服务继续使用原配置，上传代码不会重启服务。
+安装脚本使用 `~/.config/openai-stream-service/api-key`，将 SSH 密钥副本保存在权限为 `0700` 的配置目录中，密钥文件权限为 `0600`。SSH 目标写入同一私有目录的 `config.json`，不硬编码在脚本中。默认使用仓库内的 AI 服务；第三个参数可以指定已有 `openai-stream-service` 目录。已安装服务继续使用原配置，上传代码不会重启服务。
 
 ## 数据与迁移
 
@@ -168,7 +174,11 @@ node scripts/verify-cloud.mjs
 
 验证使用临时桌面资料目录，确认默认 HTTPS 地址、身份认证、迁移评论和菜单滚动尺寸。`scripts/smoke-packaged.mjs` 保留用于旧版纯本地 App，不能替代云端验证。
 
-登录后可访问 `/api/backup` 下载包含当前正文、图片和资料库的 ZIP。完整恢复还需要服务器上的 `account.json`；操作系统级备份应包括整个 `/var/lib/folio/`。服务端数据以原子写入保存，正文按内容 SHA256 存为版本文件。
+服务端唯一的文档存储为 `/var/lib/folio/folio.db`。`documents` 表保存文档元信息和完整批注状态，`document_versions` 表保存按 SHA256 标识的正文历史，`document_assets` 表保存图片，`library_state` 表保存最近阅读、设置和设备会话。正文与批注通过同一个 SQLite 事务提交，启用 WAL 和完整同步。
+
+升级时自动读取旧 `library.json` 和文档目录，将所有正文版本、图片及批注一次性迁入数据库。只有完整迁移成功后才提交，失败时保留原始文件以便修复重试；数据库已经初始化后，不再从旧 JSON 恢复或覆盖数据。核对迁移结果后，可把旧文件归档到服务器备份目录。
+
+登录后可访问 `/api/backup` 下载从数据库导出的当前正文、图片和资料库 ZIP。完整恢复还需要服务器上的 `account.json`；操作系统级备份应先停止服务后备份整个 `/var/lib/folio/`，或使用 SQLite 在线备份接口，不能在运行中只复制 `folio.db` 而遗漏 WAL。
 
 ## 项目结构
 

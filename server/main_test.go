@@ -27,6 +27,7 @@ func testServer(t *testing.T) *Server {
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(func() { _ = s.db.Close() })
 	return s
 }
 func call(t *testing.T, s *Server, method, target string, body any, authenticated bool) *httptest.ResponseRecorder {
@@ -127,6 +128,7 @@ func TestFileVersionAndStateMergePersistAcrossRestart(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(func() { _ = recovered.db.Close() })
 	d := recovered.library.Documents[id]
 	if len(d.State["comments"].([]any)) != 2 {
 		t.Fatal("comments not durable")

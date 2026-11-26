@@ -5,9 +5,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { cloudEndpoint } from './cloud-endpoint.mjs';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const endpoint = process.env.FOLIO_CLOUD_URL || 'https://119.29.131.73';
+const endpoint = await cloudEndpoint();
 const credentials = JSON.parse(await fs.readFile(path.join(project, 'private/cloud-account.json'), 'utf8'));
 const manifest = JSON.parse(await fs.readFile(path.join(project, 'private/cloud-migration.json'), 'utf8'));
 const bundle = process.argv[2] ? path.resolve(process.argv[2]) : path.join(project, 'release/2.0.0/mac-arm64/墨读 Folio.app');
