@@ -1,8 +1,8 @@
-import { BookOpen, Check, Monitor, Moon, Sun } from 'lucide-react';
+import { BookOpen, Check, Monitor, Moon, Sparkles, Sun } from 'lucide-react';
 import type { Preferences } from '../types';
 import { Modal } from './UI';
 
-export default function Settings({ prefs, onChange, onClose }: { prefs: Preferences; onChange: (value: Partial<Preferences>) => void; onClose: () => void }) {
+export default function Settings({ prefs, onChange, onClose, onSkills }: { prefs: Preferences; onChange: (value: Partial<Preferences>) => void; onClose: () => void; onSkills?: () => void }) {
   return <Modal title="把阅读调成喜欢的样子" onClose={onClose} className="settings-modal">
     <p className="modal-subtitle">设置自动保存，下一次阅读依然熟悉。</p>
     <label className="setting-caption">外观</label>
@@ -16,5 +16,6 @@ export default function Settings({ prefs, onChange, onClose }: { prefs: Preferen
     <label className="setting-row"><span>评论署名<small>用于新增评论与回复</small></span><input className="author-input" aria-label="评论署名" maxLength={40} value={prefs.author} onChange={e => onChange({ author: e.target.value })} onBlur={() => { if (!prefs.author.trim()) onChange({ author: '我' }); }}/></label>
     <label className="setting-row"><span>重新打开上次的文件<small>启动时恢复标签页和阅读位置</small></span><input className="switch" type="checkbox" checked={prefs.restoreSession} onChange={e => onChange({ restoreSession: e.target.checked })}/></label>
     <label className="setting-row"><span>代码行号</span><input className="switch" type="checkbox" checked={prefs.showLineNumbers} onChange={e => onChange({ showLineNumbers: e.target.checked })}/></label>
+    {onSkills && <><div className="settings-divider"/><button className="settings-skills" onClick={onSkills}><Sparkles size={17}/><span>AI Skill<small>配置提问和文档补充时使用的规则</small></span><span>管理</span></button></>}
   </Modal>;
 }

@@ -1,24 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, FilePlus2, Loader2, MessageSquarePlus, RefreshCw, Send, Sparkles, Square } from 'lucide-react';
-import { Modal } from './UI';
+import { ArrowLeft, Check, Copy, FilePlus2, Loader2, MessageSquarePlus, RefreshCw, Send, Settings2, Sparkles, Square } from 'lucide-react';
+import { Modal, StyledSelect } from './UI';
+import SkillsPanel from './Skills';
+import AISupplement from './AISupplement';
 import { folio } from '../platform';
 import { request } from '../cloud/bridge';
-import { streamAnswer, type AIContext, type AIResult, type AITurn, type ModelCatalog } from '../cloud/ai';
+import { streamAnswer, type AIContext, type AIResult, type AISkill, type AITurn, type ModelCatalog, type SupplementPreview } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
 
 type Status = 'idle' | 'generating' | 'done' | 'stopped' | 'error';
-interface Draft { question: string; answer: string; asked: string; model: string; answerModel: string; history: AITurn[]; status: Status }
+interface Draft { question: string; answer: string; asked: string; model: string; answerModel: string; history: AITurn[]; status: Status; scope: 'selection' | 'document'; skillIds?: string[] }
 interface Props {
-  context: AIContext; readonly: boolean; onClose: () => void;
+  context: AIContext; readonly: boolean; dirty: boolean; onClose: () => void;
   onComment: (result: AIResult) => Promise<void>; onAppend: (result: AIResult) => Promise<void>;
+  onApply: (preview: SupplementPreview) => Promise<void>;
 }
-export default function AskAI({ context, readonly, onClose, onComment, onAppend }: Props) {
-  const draftKey = `${context.path}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`;
+export default function AskAI({ context, readonly, dirty, onClose, onComment, onAppend, onApply }: Props) {
+  const draftKey = `${context.path}:${context.scope || 'selection'}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`;
   const [draft, setDraft] = useState<Draft>(() => {
-    const empty: Draft = { question: '', answer: '', asked: '', model: '', answerModel: '', history: [], status: 'idle' };
-    try { const value = JSON.parse(localStorage.getItem('folio-ai-drafts') || '{}')[draftKey]; return value ? { ...empty, ...value, status: value.status === 'generating' ? 'stopped' : value.status } : empty; } catch { return empty; }
+    const empty: Draft = { question: '', answer: '', asked: '', model: '', answerModel: '', history: [], status: 'idle', scope: context.scope || 'selection' };
+    try {
+      const drafts = JSON.parse(localStorage.getItem('folio-ai-drafts') || '{}');
+      const value = drafts[draftKey] || (context.scope !== 'document' ? drafts[`${context.path}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`] : undefined);
+      return value ? { ...empty, ...value, status: value.status === 'generating' ? 'stopped' : value.status } : empty;
+    } catch { return empty; }
   });
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [skills, setSkills] = useState<AISkill[]>([]);
+  const [skillError, setSkillError] = useState('');
+  const [skillsLoading, setSkillsLoading] = useState(true);
+  const [managing, setManaging] = useState(false);
+  const [supplementing, setSupplementing] = useState(false);
+  const [organizing, setOrganizing] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -27,6 +40,7 @@ export default function AskAI({ context, readonly, onClose, onComment, onAppend 
   const answerRef = useRef(draft.answer);
   const aliveRef = useRef(true);
   const generating = draft.status === 'generating';
+  const blocked = generating || saving || organizing;
   const answerHTML = useMemo(() => renderMarkdown(draft.answer, '').html, [draft.answer]);
   function loadModels() {
     setLoading(true); setError('');
@@ -37,29 +51,38 @@ export default function AskAI({ context, readonly, onClose, onComment, onAppend 
       setDraft(previous => ({ ...previous, model: value.models.includes(previous.model) ? previous.model : value.default_model }));
     }).catch(error => { if (aliveRef.current) setError((error as Error).message); }).finally(() => { if (aliveRef.current) setLoading(false); });
   }
-  useEffect(() => { aliveRef.current = true; loadModels(); return () => { aliveRef.current = false; controller.current?.abort(); }; }, []);
+  function loadSkills() {
+    setSkillsLoading(true); setSkillError('');
+    void request<{ skills: AISkill[] }>('/api/ai/skills').then(value => {
+      if (!aliveRef.current) return;
+      setSkills(value.skills);
+      setDraft(previous => ({ ...previous, skillIds: previous.skillIds === undefined ? value.skills.filter(skill => skill.enabled).slice(0, 8).map(skill => skill.id) : previous.skillIds.filter(id => value.skills.some(skill => skill.id === id)) }));
+    }).catch(error => { if (aliveRef.current) setSkillError((error as Error).message); }).finally(() => { if (aliveRef.current) setSkillsLoading(false); });
+  }
+  useEffect(() => { aliveRef.current = true; loadModels(); loadSkills(); return () => { aliveRef.current = false; controller.current?.abort(); }; }, []);
   useEffect(() => {
     try {
       const drafts = JSON.parse(localStorage.getItem('folio-ai-drafts') || '{}');
       delete drafts[draftKey]; drafts[draftKey] = draft;
-      const entries = Object.entries(drafts).slice(-5);
-      localStorage.setItem('folio-ai-drafts', JSON.stringify(Object.fromEntries(entries)));
+      localStorage.setItem('folio-ai-drafts', JSON.stringify(Object.fromEntries(Object.entries(drafts).slice(-5))));
     } catch { /* The visible answer remains available to copy or save. */ }
   }, [draft, draftKey]);
   async function ask() {
     const question = draft.question.trim();
-    if (!question || generating || saving || !catalog?.available) return;
+    if (!question || blocked || skillsLoading || !catalog?.available) return;
+    if (draft.scope === 'document' && dirty) { setError('源文有未保存的修改，请先保存，再重新打开全文提问'); return; }
     if (new TextEncoder().encode(context.anchor.quote).length > 24000) { setError('选中文字较长，请缩小选区后提问'); return; }
     const history = [...draft.history, ...(draft.answer && draft.asked ? [{ question: draft.asked, answer: draft.answer }] : [])].slice(-4);
     while (history.length && new TextEncoder().encode(JSON.stringify(history)).length > 55000) history.shift();
     const active = new AbortController(); controller.current = active; answerRef.current = '';
-    setError(''); setCopied(false); setDraft(previous => ({ ...previous, answer: '', asked: question, answerModel: draft.model, history, status: 'generating' }));
+    setError(''); setCopied(false); setSupplementing(false);
+    setDraft(previous => ({ ...previous, answer: '', asked: question, answerModel: draft.model, history, status: 'generating' }));
     try {
-      await streamAnswer(context, question, draft.model, history, active.signal, text => {
+      await streamAnswer({ ...context, scope: draft.scope }, question, draft.model, history, active.signal, text => {
         if (controller.current !== active) return;
         answerRef.current += text;
         if (aliveRef.current) setDraft(previous => ({ ...previous, answer: answerRef.current }));
-      });
+      }, draft.skillIds || []);
       if (aliveRef.current && controller.current === active) setDraft(previous => ({ ...previous, status: 'done' }));
     } catch (error) {
       if (aliveRef.current && controller.current === active) {
@@ -69,18 +92,22 @@ export default function AskAI({ context, readonly, onClose, onComment, onAppend 
     } finally { if (controller.current === active) controller.current = null; }
   }
   const result = (): AIResult => ({ question: draft.asked, answer: draft.answer, model: draft.answerModel || draft.model, complete: draft.status === 'done' });
-  return <Modal title="对这段文字提问" className="ai-modal" onClose={onClose}>
-    <div className="ai-context"><span><Sparkles size={14}/>选中的文字</span><blockquote>{context.anchor.quote}</blockquote></div>
-    <form className="ai-question-form" onSubmit={event => { event.preventDefault(); void ask(); }}>
-      <label htmlFor="ai-question">你的问题</label>
-      <textarea id="ai-question" aria-label="向 AI 提问" value={draft.question} disabled={generating || saving} maxLength={4000} placeholder="解释一下这段话，或补充一个具体的例子…" onChange={event => setDraft(previous => ({ ...previous, question: event.target.value }))} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
-      <div className="ai-suggestions">{['通俗解释这段话', '举一个具体的例子', '补充相关细节与注意事项'].map(question => <button type="button" key={question} disabled={generating || saving} onClick={() => setDraft(previous => ({ ...previous, question }))}>{question}</button>)}</div>
-      <div className="ai-compose-actions"><label className="ai-model"><span>回答模型</span><select aria-label="回答模型" disabled={generating || loading || !catalog?.available} value={draft.model} onChange={event => setDraft(previous => ({ ...previous, model: event.target.value }))}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(model => <option key={model} value={model}>{model}</option>)}</select></label>{generating ? <button key="stop" type="button" className="subtle-button" onClick={event => { event.preventDefault(); controller.current?.abort(); setDraft(previous => ({ ...previous, status: 'stopped' })); }}><Square size={13}/>停止生成</button> : <button key="ask" type="submit" className="primary-button" disabled={!draft.question.trim() || !catalog?.available || loading || saving}><Send size={14}/>{draft.answer ? '继续提问' : '发送问题'}</button>}</div>
-    </form>
-    {error && <div className="ai-error" role="alert"><span>{error}</span>{!generating && <button onClick={() => { if (!catalog?.available) loadModels(); else void ask(); }}><RefreshCw size={13}/>重试</button>}</div>}
-    {draft.history.length > 0 && <details className="ai-history"><summary>之前的问答（{draft.history.length}）</summary>{draft.history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p></div>)}</details>}
-    {(draft.answer || generating) && <section className="ai-answer"><div className="ai-answer-heading"><span><Sparkles size={15}/>AI 回答</span><span role="status">{generating ? <><Loader2 size={13} className="spin"/>正在生成…</> : draft.status === 'done' ? '回答完成' : '回答未完成'}</span></div><article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: answerHTML }}/></section>}
-    {draft.answer && <div className="ai-result-actions"><button className="subtle-button" disabled={generating || saving} onClick={() => { void folio.copy(draft.answer).then(() => setCopied(true)).catch(error => setError((error as Error).message)); }}>{copied ? <Check size={14}/> : <Copy size={14}/>} {copied ? '已复制' : '复制回答'}</button><button className="subtle-button" disabled={generating || saving || readonly} onClick={() => { void onAppend(result()).catch(error => setError((error as Error).message)); }}><FilePlus2 size={14}/>加入源文草稿</button><button className="primary-button" disabled={generating || saving} onClick={() => { setSaving(true); void onComment(result()).catch(error => setError((error as Error).message)).finally(() => setSaving(false)); }}>{saving ? <Loader2 size={14} className="spin"/> : <MessageSquarePlus size={14}/>}保存为旁注</button></div>}
-    <p className="ai-note">发送后，问题和选区上下文将交给 OpenAI。回答可保存为旁注，或加入源文草稿后检查、保存。</p>
+  return <Modal title={managing ? '配置 AI Skill' : context.scope === 'document' ? '对全文提问' : '对这段文字提问'} className="ai-modal" onClose={saving ? () => {} : onClose}>
+    {managing ? <><button className="subtle-button skills-back" onClick={() => { setManaging(false); loadSkills(); }}><ArrowLeft size={14}/>返回提问</button><SkillsPanel onChange={loadSkills}/></> : <>
+      <div className="ai-context"><span><Sparkles size={14}/>{context.scope === 'document' ? '当前文档' : '选中的文字'}</span><blockquote>{context.scope === 'document' ? context.title : context.anchor.quote}</blockquote></div>
+      <form className="ai-question-form" onSubmit={event => { event.preventDefault(); void ask(); }}>
+        <label htmlFor="ai-question">你的问题</label>
+        <textarea id="ai-question" aria-label="向 AI 提问" value={draft.question} disabled={blocked} maxLength={4000} placeholder={draft.scope === 'document' ? '结合全文，提出问题或找出值得补充的知识点…' : '解释一下这段话，或补充一个具体的例子…'} onChange={event => setDraft(previous => ({ ...previous, question: event.target.value }))} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
+        <div className="ai-suggestions">{(draft.scope === 'document' ? ['梳理全文的关键观点', '还有哪些值得补充的问题', '检查相关解释是否完整'] : ['通俗解释这段话', '举一个具体的例子', '补充相关细节与注意事项']).map(question => <button type="button" key={question} disabled={blocked} onClick={() => setDraft(previous => ({ ...previous, question }))}>{question}</button>)}</div>
+        <div className="ai-skill-picker"><div><span>使用 Skill <small>{draft.skillIds?.length || 0} / 8</small></span><button type="button" disabled={blocked} onClick={() => setManaging(true)}><Settings2 size={13}/>管理 Skill</button></div><div className="ai-skill-chips">{skills.map(skill => <label key={skill.id} title={skill.name}><input type="checkbox" checked={draft.skillIds?.includes(skill.id) || false} disabled={blocked || skillsLoading || (draft.skillIds?.length || 0) >= 8 && !draft.skillIds?.includes(skill.id)} onChange={event => { const checked = event.target.checked; setDraft(previous => ({ ...previous, skillIds: checked ? [...previous.skillIds || [], skill.id] : previous.skillIds?.filter(id => id !== skill.id) })); }}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">{skillsLoading ? '读取 Skill 中…' : '可在管理中添加回答规则'}</span>}</div>{skillError && <p className="ai-error" role="alert">{skillError}<button type="button" onClick={loadSkills}>重新读取</button></p>}</div>
+        <div className="ai-compose-actions"><div className="ai-compose-fields"><label className="ai-model"><span>回答模型</span><StyledSelect aria-label="回答模型" disabled={blocked || loading || !catalog?.available} value={draft.model} onChange={event => setDraft(previous => ({ ...previous, model: event.target.value }))}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(model => <option key={model} value={model}>{model}</option>)}</StyledSelect></label><label className="ai-scope"><span>参考范围</span><StyledSelect aria-label="参考范围" value={draft.scope} disabled={blocked || context.scope === 'document'} onChange={event => setDraft(previous => ({ ...previous, scope: event.target.value as Draft['scope'] }))}>{context.scope !== 'document' && <option value="selection">选区上下文</option>}<option value="document">文档全文</option></StyledSelect></label></div>{generating ? <button key="stop" type="button" className="subtle-button" onClick={event => { event.preventDefault(); controller.current?.abort(); setDraft(previous => ({ ...previous, status: 'stopped' })); }}><Square size={13}/>停止生成</button> : <button key="ask" type="submit" className="primary-button" disabled={!draft.question.trim() || !catalog?.available || loading || skillsLoading || blocked}><Send size={14}/>{draft.answer ? '继续提问' : '发送问题'}</button>}</div>
+      </form>
+      {error && <div className="ai-error" role="alert"><span>{error}</span>{!blocked && <button onClick={() => { if (!catalog?.available) loadModels(); else void ask(); }}><RefreshCw size={13}/>重试</button>}</div>}
+      {draft.history.length > 0 && <details className="ai-history"><summary>之前的问答（{draft.history.length}）</summary>{draft.history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p></div>)}</details>}
+      {(draft.answer || generating) && <section className="ai-answer"><div className="ai-answer-heading"><span><Sparkles size={15}/>AI 回答</span><span role="status">{generating ? <><Loader2 size={13} className="spin"/>正在生成…</> : draft.status === 'done' ? '回答完成' : '回答未完成'}</span></div><article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: answerHTML }}/></section>}
+      {draft.answer && <div className="ai-result-actions"><button className="subtle-button" disabled={blocked} onClick={() => { void folio.copy(draft.answer).then(() => setCopied(true)).catch(error => setError((error as Error).message)); }}>{copied ? <Check size={14}/> : <Copy size={14}/>} {copied ? '已复制' : '复制回答'}</button><button className="subtle-button" disabled={blocked || readonly} onClick={() => { void onAppend(result()).catch(error => setError((error as Error).message)); }}><FilePlus2 size={14}/>加入源文草稿</button><button className="subtle-button" disabled={blocked || readonly || draft.status !== 'done'} aria-expanded={supplementing} onClick={() => setSupplementing(value => !value)}><Sparkles size={14}/>补充到文档</button><button className="primary-button" disabled={blocked} onClick={() => { setSaving(true); void onComment(result()).catch(error => setError((error as Error).message)).finally(() => { if (aliveRef.current) setSaving(false); }); }}>{saving ? <Loader2 size={14} className="spin"/> : <MessageSquarePlus size={14}/>}保存为旁注</button></div>}
+      {supplementing && draft.status === 'done' && <AISupplement context={context} result={result()} skillIds={draft.skillIds || []} model={draft.model} dirty={dirty} onApply={onApply} onBusy={setOrganizing}/>}
+      <p className="ai-note">发送后，问题、{draft.scope === 'document' ? '文档全文' : '选区上下文'}和所选 Skill 将交给 OpenAI。回答可保存为旁注，也可整理为文档补充。</p>
+    </>}
   </Modal>;
 }

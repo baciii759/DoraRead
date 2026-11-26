@@ -50,6 +50,8 @@ async function chat(req, res, { client, model: defaultModel, models, transcripti
   const content = await makeContent(input, client, transcriptionModel, signal);
   const stream = await client.responses.create({
     model, stream: true, store: false,
+    ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
+    ...(input.format === undefined ? {} : { text: { format: input.format } }),
     input: [{ role: 'user', content }],
   }, { signal });
   res.writeHead(200, {

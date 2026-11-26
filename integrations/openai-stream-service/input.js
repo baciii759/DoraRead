@@ -51,6 +51,8 @@ export async function readInput(request) {
   const body = await readBody(request);
   let prompt;
   let model;
+  let instructions;
+  let format;
   let files = [];
   if (type === 'application/json') {
     let json;
@@ -59,11 +61,23 @@ export async function readInput(request) {
     } catch {
       throw new RequestError(400, 'invalid_json', '请求中的 JSON 格式有误。');
     }
-    if (!json || typeof json !== 'object' || Array.isArray(json) || Object.keys(json).some(k => !['prompt', 'model'].includes(k))) {
-      throw new RequestError(400, 'invalid_fields', 'JSON 请求接受 prompt 和 model 字段。带附件时请使用 multipart/form-data。');
+    if (!json || typeof json !== 'object' || Array.isArray(json) || Object.keys(json).some(k => !['prompt', 'model', 'instructions', 'format'].includes(k))) {
+      throw new RequestError(400, 'invalid_fields', 'JSON 请求接受 prompt、model、instructions 和 format 字段。带附件时请使用 multipart/form-data。');
     }
     prompt = json.prompt;
     model = json.model;
+    instructions = json.instructions;
+    format = json.format;
+    if (instructions !== undefined && (typeof instructions !== 'string' || Buffer.byteLength(instructions) > 80000)) {
+      throw new RequestError(400, 'invalid_instructions', 'instructions 必须是 80 KB 以内的文本。');
+    }
+    if (format !== undefined && (!format || typeof format !== 'object' || Array.isArray(format) ||
+        Object.keys(format).some(key => !['type', 'name', 'strict', 'schema'].includes(key)) ||
+        format.type !== 'json_schema' || format.strict !== true || !/^[a-zA-Z0-9_-]{1,64}$/.test(format.name) ||
+        !format.schema || format.schema.type !== 'object' || format.schema.additionalProperties !== false ||
+        Buffer.byteLength(JSON.stringify(format)) > 64000)) {
+      throw new RequestError(400, 'invalid_format', 'format 必须是有效的严格 JSON Schema 对象。');
+    }
   } else {
     let form;
     try {
@@ -90,7 +104,7 @@ export async function readInput(request) {
   if (!prompt && !files.length) {
     throw new RequestError(400, 'empty_input', '请输入问题或添加附件。');
   }
-  return { prompt, files, model };
+  return { prompt, files, model, instructions, format };
 }
 
 export async function makeContent({ prompt, files }, client, transcriptionModel, signal) {

@@ -106,7 +106,7 @@ for (const engine of ['Chrome', 'WebKit']) {
       await expect(peer.locator('.sidebar')).toBeVisible(); await expect(peer.locator('.comments-panel')).toBeVisible();
     });
 
-    test('streams an answer with the chosen model, saves it as a cloud comment, and adds a reviewed source draft', async () => {
+    test('streams an answer with the chosen model, saves it as a cloud comment, and adds a reviewed source draft', async ({}, testInfo) => {
       await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await expect(page.getByRole('dialog', { name: '对这段文字提问' })).toBeVisible();
       await page.getByRole('combobox', { name: '回答模型' }).selectOption('other-model'); await page.getByRole('textbox', { name: '向 AI 提问' }).fill('解释选中文字并给出例子'); await page.getByRole('button', { name: '发送问题', exact: true }).tap();
       await expect(page.locator('.ai-answer')).toContainText('模型 other-model 给出的具体补充。'); await expect(page.locator('.ai-answer-heading')).toContainText('回答完成');
@@ -117,7 +117,7 @@ for (const engine of ['Chrome', 'WebKit']) {
       await expect(page.locator('.ai-answer')).toContainText('具体补充'); await page.getByRole('button', { name: '加入源文草稿', exact: true }).tap();
       await expect(page.getByRole('textbox', { name: 'Markdown 源文', exact: true })).toHaveValue(/## 阅读补充/); await page.locator('.source-heading').getByRole('button', { name: '保存', exact: true }).tap();
       await expect(peer.locator('.markdown-body')).toContainText('模型 other-model 给出的具体补充。'); await nav('阅读').tap();
-      await page.screenshot({ path: path.join(project, `docs/screenshots/folio-mobile-${engine.toLowerCase()}.png`), scale: 'css', animations: 'disabled' });
+      await page.screenshot({ path: testInfo.outputPath(`folio-mobile-${engine.toLowerCase()}.png`), scale: 'css', animations: 'disabled' });
     });
 
     test('stops generation and restores partial answers, with accessible controls in a short viewport', async () => {

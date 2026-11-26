@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-release="/opt/folio/releases/2.0.0-$(date -u +%Y%m%d-%H%M%S)"
+release="/opt/folio/releases/2.1.0-$(date -u +%Y%m%d-%H%M%S)"
 previous="$(readlink -f /opt/folio/current)"
 install -d -m 0700 /var/backups/folio
 install -d -m 0755 "$release"
@@ -16,7 +16,7 @@ rollback() {
 }
 trap rollback ERR
 systemctl stop folio
-tar -czf "/var/backups/folio/before-2.0.0-$(date -u +%Y%m%d-%H%M%S).tar.gz" -C /var/lib folio
+tar -czf "/var/backups/folio/before-2.1.0-$(date -u +%Y%m%d-%H%M%S).tar.gz" -C /var/lib folio
 ln -sfn "$release" /opt/folio/current
 systemctl start folio
 for attempt in {1..10}; do

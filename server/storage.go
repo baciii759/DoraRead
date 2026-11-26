@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS document_assets (
     content BLOB NOT NULL,
     PRIMARY KEY (document_id, name)
 );
+CREATE TABLE IF NOT EXISTS ai_skills (
+    id TEXT PRIMARY KEY,
+    metadata TEXT NOT NULL
+);
 PRAGMA user_version = 1;
 `)
 	if err != nil {

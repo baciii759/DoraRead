@@ -1,6 +1,6 @@
 import { folio, isCloud, isDesktop } from './platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, Bookmark, BookOpen, Check, CheckCircle2, ChevronDown, Code2, Columns2, Download, Ellipsis, FileCode2, FileText, Focus, FolderOpen, Keyboard, List, Loader2, Maximize2, MessageSquare, Moon, PanelLeft, Plus, Printer, RotateCcw, Save, Search, Settings2, Sun, Upload, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, Bookmark, BookOpen, Check, CheckCircle2, ChevronDown, Code2, Columns2, Download, Ellipsis, FileCode2, FileText, Focus, FolderOpen, Keyboard, List, Loader2, Maximize2, MessageSquare, Moon, PanelLeft, Plus, Printer, RotateCcw, Save, Search, Settings2, Sparkles, Sun, Upload, X } from 'lucide-react';
 import type { Anchor, Bootstrap, DocumentState, Heading, OpenResult, Preferences, ReaderDocument, ReaderHandle, Recent, SelectionInfo, Thread } from './types';
 import Sidebar from './components/Sidebar';
 import Reader from './components/Reader';
@@ -11,7 +11,8 @@ import { IconButton, Logo, Modal } from './components/UI';
 import { exportStyle } from './lib/export-style';
 import { useCompactLayout } from './lib/mobile';
 import AskAI from './components/AskAI';
-import type { AIContext, AIResult } from './cloud/ai';
+import SkillsPanel from './components/Skills';
+import type { AIContext, AIResult, SupplementPreview } from './cloud/ai';
 
 const defaultPrefs: Preferences = { theme: 'light', fontSize: 17, lineHeight: 1.9, contentWidth: 740, fontFamily: 'sans', sidebar: true, comments: true, author: '我', restoreSession: true, showLineNumbers: true };
 type PendingAction = { kind: 'close-tab' | 'reload'; path: string } | { kind: 'quit' };
@@ -38,6 +39,7 @@ export default function App() {
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [focus, setFocus] = useState(false);
   const [source, setSource] = useState(false);
@@ -240,6 +242,14 @@ export default function App() {
     setAIContext({ path: document.path, version: document.version, title: document.name, anchor });
     setSelection(null); setMobilePanel(null); window.getSelection()?.removeAllRanges();
   }
+  function beginDocumentAsk() {
+    if (!document || !isCloud) return;
+    if (dirty) { notify('请先保存源文修改，再对全文提问'); return; }
+    aiCommentIdRef.current = uid();
+    const anchor = readerRef.current?.currentAnchor() || { quote: document.name, start: 0, prefix: '', suffix: '' };
+    setAIContext({ path: document.path, version: document.version, title: document.name, anchor, scope: 'document' });
+    setSelection(null); setMobilePanel(null); setMoreOpen(false); window.getSelection()?.removeAllRanges();
+  }
   async function saveAIComment(result: AIResult) {
     if (!aiContext) return;
     const doc = docsRef.current.find(value => value.path === aiContext.path);
@@ -269,6 +279,21 @@ export default function App() {
     editBuffer(doc.path, doc.version, source.trimEnd() + supplement);
     setAIContext(null); setMobilePanel(null); setSource(true);
     notify('回答已加入文末的源文草稿，检查并保存后同步');
+  }
+  async function applyAISupplement(preview: SupplementPreview) {
+    const doc = docsRef.current.find(value => value.path === preview.path);
+    if (!doc || doc.readonly) throw new Error('这份文档无法修改，请创建副本后再补充');
+    if (doc.version !== preview.version) throw new Error('原文已更新，请关闭提问窗口后重新整理');
+    if (buffersRef.current[doc.path] !== undefined && buffersRef.current[doc.path] !== doc.content) throw new Error('源文有未保存的修改，请先保存，避免覆盖草稿');
+    const write = folio.save(doc.path, preview.content, preview.version);
+    await trackWrite(write);
+    const saved = await write;
+    commitDocs(docsRef.current.map(value => value.path === doc.path ? { ...saved, state: value.state } : value));
+    delete draftVersionsRef.current[doc.path];
+    const next = { ...buffersRef.current }; delete next[doc.path]; buffersRef.current = next; setBuffers(next);
+    setExternalChanged(previous => ({ ...previous, [doc.path]: false }));
+    setAIContext(null); setMobilePanel(null); setSource(false);
+    notify('补充已保存，并同步到云端');
   }
   function createComment(text: string) {
     if (!draft) return;
@@ -407,7 +432,7 @@ export default function App() {
   };
 
   return <div className={`app-shell ${focus ? 'focus-mode' : ''}`} onDragOver={e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) setDragging(true); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={e => { e.preventDefault(); setDragging(false); if (!isDesktop && folio.openBrowserFiles) { void folio.openBrowserFiles([...e.dataTransfer.files]).then(result => accept(result)).catch(report); return; } const paths = [...e.dataTransfer.files].map(file => folio.pathForFile(file)).filter(Boolean); if (paths.length) void folio.openPaths(paths).then(result => accept(result)).catch(report); }}>
-    <header className="titlebar"><div className="brand"><Logo size={25}/><span>Folio<span className="brand-chinese">墨读</span></span></div><div className="titlebar-main"><div className="titlebar-start"><IconButton label="显示或隐藏侧栏 ⌘\\" className={sidebarVisible ? 'is-active' : ''} aria-expanded={sidebarVisible} aria-controls="file-navigation" onClick={toggleSidebar}><PanelLeft size={18}/></IconButton><span className="toolbar-separator"/><span className="file-breadcrumb"><FolderOpen size={14}/><span>我的书库</span>{document && <><span className="breadcrumb-slash">/</span><span className="breadcrumb-current">{document.name}</span></>}</span></div><div className="toolbar-actions"><IconButton label="查找正文 ⌘F" onClick={() => setFindOpen(value => !value)} className={findOpen ? 'is-active' : ''}><Search size={17}/></IconButton><IconButton label="阅读设置 ⌘," onClick={() => setSettingsOpen(true)}><span className="type-icon">Aa</span></IconButton><IconButton label="添加书签" onClick={() => addBookmark()} disabled={!document || source}><Bookmark size={17}/></IconButton><IconButton label="专注阅读 ⌘⇧F" onClick={() => setFocus(value => !value)} className={focus ? 'is-active' : ''}><Focus size={17}/></IconButton><span className="toolbar-separator"/><button className={`comments-toggle ${commentsVisible ? 'active' : ''}`} aria-expanded={commentsVisible} aria-controls="comments-panel" onClick={toggleComments}><MessageSquare size={15}/><span>旁注</span>{!!document?.state.comments.length && <span className="toolbar-count">{document.state.comments.length}</span>}</button><div className="more-menu-wrap"><IconButton ref={moreAnchorRef} label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>{busy ? <Loader2 size={18} className="spin"/> : <Ellipsis size={19}/>}</IconButton><FloatingMenu open={moreOpen} anchorRef={moreAnchorRef} onClose={() => setMoreOpen(false)} label="更多操作" className="more-menu"><div className="menu-label">文档</div><button onClick={() => { setSource(value => !value); setMoreOpen(false); }} disabled={!document}><Code2 size={15}/>{source ? '返回阅读' : '查看 / 编辑源文'}<kbd>⌘ E</kbd></button><button disabled={!document} onClick={() => { void saveAs(); setMoreOpen(false); }}><Save size={15}/>{isCloud ? '创建云端副本' : '另存为…'}</button><button disabled={!document} onClick={() => { if (document) void folio.reveal(document.path).catch(report); setMoreOpen(false); }}><FolderOpen size={15}/>{isCloud ? '下载 Markdown' : '在 Finder 中显示'}</button><hr/><div className="menu-label">导出与分享</div><button disabled={!document || busy} onClick={() => void exportDocument('pdf')}><Download size={15}/>导出 PDF<kbd>⌘ ⇧ E</kbd></button><button disabled={!document || busy} onClick={() => void exportDocument('html')}><FileCode2 size={15}/>导出 HTML</button><button disabled={!document || busy} onClick={() => void exportDocument('print')}><Printer size={15}/>打印文档<kbd>⌘ P</kbd></button><hr/><button disabled={!document || busy} onClick={() => void exportDocument('annotations')}><MessageSquare size={15}/>导出批注</button><button disabled={!document || busy} onClick={() => void importAnnotations()}><Upload size={15}/>导入批注</button><hr/><button onClick={() => { setShortcutsOpen(true); setMoreOpen(false); }}><Keyboard size={15}/>键盘快捷键<kbd>⌘ /</kbd></button></FloatingMenu></div></div></div></header>
+    <header className="titlebar"><div className="brand"><Logo size={25}/><span>Folio<span className="brand-chinese">墨读</span></span></div><div className="titlebar-main"><div className="titlebar-start"><IconButton label="显示或隐藏侧栏 ⌘\\" className={sidebarVisible ? 'is-active' : ''} aria-expanded={sidebarVisible} aria-controls="file-navigation" onClick={toggleSidebar}><PanelLeft size={18}/></IconButton><span className="toolbar-separator"/><span className="file-breadcrumb"><FolderOpen size={14}/><span>我的书库</span>{document && <><span className="breadcrumb-slash">/</span><span className="breadcrumb-current">{document.name}</span></>}</span></div><div className="toolbar-actions"><IconButton label="查找正文 ⌘F" onClick={() => setFindOpen(value => !value)} className={findOpen ? 'is-active' : ''}><Search size={17}/></IconButton><IconButton label="阅读设置 ⌘," onClick={() => setSettingsOpen(true)}><span className="type-icon">Aa</span></IconButton><IconButton label="添加书签" onClick={() => addBookmark()} disabled={!document || source}><Bookmark size={17}/></IconButton><IconButton label="专注阅读 ⌘⇧F" onClick={() => setFocus(value => !value)} className={focus ? 'is-active' : ''}><Focus size={17}/></IconButton><span className="toolbar-separator"/><button className={`comments-toggle ${commentsVisible ? 'active' : ''}`} aria-expanded={commentsVisible} aria-controls="comments-panel" onClick={toggleComments}><MessageSquare size={15}/><span>旁注</span>{!!document?.state.comments.length && <span className="toolbar-count">{document.state.comments.length}</span>}</button><div className="more-menu-wrap"><IconButton ref={moreAnchorRef} label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>{busy ? <Loader2 size={18} className="spin"/> : <Ellipsis size={19}/>}</IconButton><FloatingMenu open={moreOpen} anchorRef={moreAnchorRef} onClose={() => setMoreOpen(false)} label="更多操作" className="more-menu"><div className="menu-label">文档</div>{isCloud && <button disabled={!document} onClick={beginDocumentAsk}><Sparkles size={15}/>对全文提问</button>}<button onClick={() => { setSource(value => !value); setMoreOpen(false); }} disabled={!document}><Code2 size={15}/>{source ? '返回阅读' : '查看 / 编辑源文'}<kbd>⌘ E</kbd></button><button disabled={!document} onClick={() => { void saveAs(); setMoreOpen(false); }}><Save size={15}/>{isCloud ? '创建云端副本' : '另存为…'}</button><button disabled={!document} onClick={() => { if (document) void folio.reveal(document.path).catch(report); setMoreOpen(false); }}><FolderOpen size={15}/>{isCloud ? '下载 Markdown' : '在 Finder 中显示'}</button><hr/><div className="menu-label">导出与分享</div><button disabled={!document || busy} onClick={() => void exportDocument('pdf')}><Download size={15}/>导出 PDF<kbd>⌘ ⇧ E</kbd></button><button disabled={!document || busy} onClick={() => void exportDocument('html')}><FileCode2 size={15}/>导出 HTML</button><button disabled={!document || busy} onClick={() => void exportDocument('print')}><Printer size={15}/>打印文档<kbd>⌘ P</kbd></button><hr/><button disabled={!document || busy} onClick={() => void exportDocument('annotations')}><MessageSquare size={15}/>导出批注</button><button disabled={!document || busy} onClick={() => void importAnnotations()}><Upload size={15}/>导入批注</button><hr/><button onClick={() => { setShortcutsOpen(true); setMoreOpen(false); }}><Keyboard size={15}/>键盘快捷键<kbd>⌘ /</kbd></button></FloatingMenu></div></div></div></header>
     <div className="workspace">
       {compact && mobilePanel && <button className="mobile-panel-backdrop" aria-label="关闭阅读面板" tabIndex={-1} onClick={() => setMobilePanel(null)}/>}
       {(compact || sidebarVisible) && <Sidebar hidden={!sidebarVisible} mobileSection={compact ? mobilePanel === 'outline' ? 'outline' : 'library' : undefined} onClose={() => setMobilePanel(null)} recents={recents} document={document} headings={headings} activeHeading={activeHeading} onOpen={() => void open()} onRecent={path => void openRecent(path)} onPin={path => void folio.pinRecent(path).then(setRecents).catch(report)} onRemove={path => void folio.removeRecent(path).then(setRecents).catch(report)} onHeading={id => { if (compact) { setMobilePanel(null); requestAnimationFrame(() => readerRef.current?.scrollToHeading(id)); } else readerRef.current?.scrollToHeading(id); }} onBookmark={anchor => { if (!readerRef.current?.jump(anchor)) notify('这枚书签的引文已无法定位'); if (compact) setMobilePanel(null); }} onDeleteBookmark={bookmark => updateDocument(state => ({ ...state, bookmarks: state.bookmarks.filter(b => b.id !== bookmark.id) }))} onSettings={() => setSettingsOpen(true)} onGuide={() => void guide()}/>}
@@ -432,8 +457,9 @@ export default function App() {
       <button aria-label="旁注" aria-pressed={commentsVisible} onClick={toggleComments}><span className="mobile-nav-icon"><MessageSquare size={21}/>{!!document?.state.comments.length && <small>{document.state.comments.length}</small>}</span><span>旁注</span></button>
       <button aria-label="设置" aria-pressed={settingsOpen} onClick={() => setSettingsOpen(true)}><Settings2 size={21}/><span>设置</span></button>
     </nav>}
-    {aiContext && <AskAI key={aiContext.path + aiContext.anchor.start} context={aiContext} readonly={docs.find(doc => doc.path === aiContext.path)?.readonly ?? true} onClose={() => setAIContext(null)} onComment={saveAIComment} onAppend={appendAIAnswer}/>}
-    {settingsOpen && <Settings prefs={prefs} onChange={changePrefs} onClose={() => setSettingsOpen(false)}/>}
+    {aiContext && <AskAI key={aiContext.path + aiContext.anchor.start + aiContext.scope} context={aiContext} readonly={docs.find(doc => doc.path === aiContext.path)?.readonly ?? true} dirty={!!docs.find(doc => doc.path === aiContext.path && buffers[doc.path] !== undefined && buffers[doc.path] !== doc.content)} onClose={() => setAIContext(null)} onComment={saveAIComment} onAppend={appendAIAnswer} onApply={applyAISupplement}/>}
+    {settingsOpen && <Settings prefs={prefs} onChange={changePrefs} onClose={() => setSettingsOpen(false)} onSkills={isCloud ? () => { setSettingsOpen(false); setSkillsOpen(true); } : undefined}/>}
+    {skillsOpen && <Modal title="配置 AI Skill" className="ai-modal" onClose={() => setSkillsOpen(false)}><SkillsPanel/></Modal>}
     {shortcutsOpen && <Modal title="让阅读顺手一点" onClose={() => setShortcutsOpen(false)} className="shortcuts-modal"><p className="modal-subtitle">常用操作，抬手可达。</p>{[['打开文件', '⌘ O'], ['查找正文', '⌘ F'], ['选中文字后评论', '⌘ ⇧ M'], ['专注阅读', '⌘ ⇧ F'], ['显示 / 隐藏侧栏', '⌘ \\'], ['显示 / 隐藏旁注', '⌘ ⇧ C'], ['查看 / 编辑源文', '⌘ E'], ['保存修改', '⌘ S'], ['另存为', '⌘ ⇧ S'], ['放大 / 缩小文字', '⌘ + / −'], ['恢复默认字号', '⌘ 0'], ['导出 PDF', '⌘ ⇧ E'], ['打印文档', '⌘ P'], ['阅读设置', '⌘ ,'], ['关闭标签页', '⌘ W']].map(([label, shortcut]) => <div className="shortcut-row" key={label}><span>{label}</span><kbd>{shortcut}</kbd></div>)}<p className="shortcut-footnote">选中文字可添加书签、复制。评论中使用 ⌘ Enter 发送。</p></Modal>}
     {pending && <Modal title="保存源文修改？" onClose={() => setPending(null)} className="confirm-modal"><p>{pending.kind === 'quit' ? '有文件的源文尚未保存，是否保存后退出？' : `「${docs.find(d => d.path === pending.path)?.name || '文档'}」有尚未保存的修改。`}</p><p className="muted">评论和书签会继续保留。</p><div className="confirm-actions"><button onClick={() => void doPending(pending, false)} className="danger">放弃源文修改</button><span/><button className="subtle-button" onClick={() => setPending(null)}>取消</button><button className="primary-button compact" onClick={() => void doPending(pending, true)}>保存修改</button></div></Modal>}
     {toast && <div className="toast" role="status"><CheckCircle2 size={17}/><span>{toast.text}</span><button aria-label="关闭提示" onClick={() => setToast(null)}><X size={13}/></button></div>}
