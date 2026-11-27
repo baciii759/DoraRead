@@ -1,6 +1,10 @@
 import type { PendingDocumentEdit } from './ai';
 
 const storageKey = 'folio-pending-edits';
+const appliedStorageKey = 'folio-applied-edits';
+const maxAppliedEdits = 24;
+
+export type AppliedDocumentEdit = PendingDocumentEdit & { appliedAt: number };
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -25,6 +29,10 @@ function pendingEdit(value: unknown): value is PendingDocumentEdit {
     && typeof value.preview.stats.removed === 'number';
 }
 
+function appliedEdit(value: unknown): value is AppliedDocumentEdit {
+  return pendingEdit(value) && typeof (value as Partial<AppliedDocumentEdit>).appliedAt === 'number';
+}
+
 export function loadPendingEdits(): Record<string, PendingDocumentEdit> {
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey) || '{}');
@@ -43,6 +51,38 @@ export function savePendingEdits(value: Record<string, PendingDocumentEdit | und
   try {
     const stored = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, PendingDocumentEdit] => !!entry[1]));
     localStorage.setItem(storageKey, JSON.stringify(stored));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadAppliedEdits(): Record<string, AppliedDocumentEdit> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(appliedStorageKey) || '{}');
+    if (!record(stored)) return {};
+    const restored: Record<string, AppliedDocumentEdit> = {};
+    for (const [turnId, value] of Object.entries(stored)) {
+      if (appliedEdit(value) && value.turnId === turnId) restored[turnId] = value;
+    }
+    return restored;
+  } catch {
+    return {};
+  }
+}
+
+export function saveAppliedEdit(value: PendingDocumentEdit) {
+  try {
+    const stored = loadAppliedEdits();
+    stored[value.turnId] = {
+      ...value,
+      appliedAt: Date.now(),
+      preview: { ...value.preview, content: '' },
+    };
+    const recent = Object.entries(stored)
+      .sort((left, right) => right[1].appliedAt - left[1].appliedAt)
+      .slice(0, maxAppliedEdits);
+    localStorage.setItem(appliedStorageKey, JSON.stringify(Object.fromEntries(recent)));
     return true;
   } catch {
     return false;

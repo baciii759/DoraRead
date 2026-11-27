@@ -12,6 +12,7 @@ import ReasoningPanel from './ReasoningPanel';
 import AgentEditTurn, { type AgentEditState } from './AgentEditTurn';
 import { uploadChatFile, maxChatFileBytes } from '../cloud/chat-media';
 import { acknowledgeChatTurn, pendingChatTurns, saveChatTurn } from '../cloud/chat-storage';
+import { loadAppliedEdits, type AppliedDocumentEdit } from '../cloud/edit-storage';
 
 interface Props {
   document: ReaderDocument; active: boolean; dirty: boolean; skillsRevision: number;
@@ -26,19 +27,31 @@ interface Props {
   onLocate: (anchor: Anchor) => void;
   onCurrentAnchor: () => Anchor | null;
 }
-interface LocalDraft { question: string; anchor?: Anchor; anchorVersion?: string; scope: 'selection' | 'document'; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation }
+interface LocalDraft { question: string; anchor?: Anchor; anchorVersion?: string; scope: 'selection' | 'document'; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation; edits?: Record<string, AgentEditState> }
 const cacheKey = (path: string, sessionId: string) => 'folio-chat:' + path + ':' + sessionId;
+const editStatuses = new Set<AgentEditState['status']>(['generating', 'done', 'error', 'stopped', 'applied', 'discarded']);
+function cachedEditStates(states: Record<string, AgentEditState>) {
+  return Object.fromEntries(Object.entries(states).map(([turnId, state]) => [turnId, state.preview ? { ...state, preview: { ...state.preview, content: '' } } : state]));
+}
+function restoredEditStates(value: unknown): Record<string, AgentEditState> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, AgentEditState] => {
+    const state = entry[1] as Partial<AgentEditState> | null;
+    return !!state && typeof state === 'object' && editStatuses.has(state.status as AgentEditState['status'])
+      && Array.isArray(state.steps) && typeof state.generated === 'number' && typeof state.error === 'string';
+  }));
+}
 function restore(path: string, session: ChatSession): LocalDraft {
   let settings: Partial<LocalDraft> = {};
   try { settings = JSON.parse(localStorage.getItem('folio-chat-settings:' + path) || '{}'); } catch { /* Use server defaults for a new topic. */ }
-  const empty: LocalDraft = { question: '', scope: 'document', model: settings.model || '', reasoningEffort: settings.reasoningEffort || '', skillIds: settings.skillIds, pending: [] };
+  const empty: LocalDraft = { question: '', scope: 'document', model: settings.model || '', reasoningEffort: settings.reasoningEffort || '', skillIds: settings.skillIds, pending: [], edits: {} };
   try {
     const own = localStorage.getItem(cacheKey(path, session.id));
     const legacy = session.isDefault && !localStorage.getItem('folio-chat-migrated:' + path) ? localStorage.getItem('folio-chat:' + path) : null;
     const cached = JSON.parse(own || legacy || 'null');
     if (!cached || typeof cached.question !== 'string' || !Array.isArray(cached.pending)) return { ...empty, pending: pendingChatTurns(path,session.id) };
     const pending = cached.pending.filter((turn: ChatTurn) => turn?.context?.path === path && (!turn.sessionId || turn.sessionId === session.id) && typeof turn.id === 'string' && typeof turn.question === 'string' && typeof turn.answer === 'string').map((turn: ChatTurn) => ({ ...turn, sessionId: session.id, synced: false, status: turn.status === 'generating' ? 'stopped' : turn.status }));
-    return { ...empty, ...cached, pending: [...new Map([...pending,...pendingChatTurns(path,session.id)].map(turn=>[turn.id,turn])).values()] };
+    return { ...empty, ...cached, edits: restoredEditStates(cached.edits), pending: [...new Map([...pending,...pendingChatTurns(path,session.id)].map(turn=>[turn.id,turn])).values()] };
   } catch { return { ...empty, pending: pendingChatTurns(path,session.id) }; }
 }
 interface ConversationProps extends Props {
@@ -48,6 +61,16 @@ interface ConversationProps extends Props {
 
 export function conversationHistory(turns:ChatTurn[]):AITurn[]{const history:AITurn[]=turns.filter(turn=>turn.answer&&turn.status!=='generating').slice(-4).map(turn=>({question:(turn.context.scope==='selection'?'引用文字：'+turn.context.anchor.quote+'\n\n':'')+(turn.context.commentCitation?'引用旁注（节选）：'+turn.context.commentCitation.text.slice(0,4000)+'\n\n':'')+turn.question,answer:turn.answer+(turn.status==='done'?'':'\n（上一轮回答尚未完成）'),attachmentIds:turn.attachments?.map(file=>file.id)}));while(history.length&&new TextEncoder().encode(JSON.stringify(history)).length>55000)history.shift();return history;}
 const ordered = (turns: ChatTurn[]) => [...turns].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+function restoreAppliedEdits(states: Record<string, AgentEditState>, applied: Record<string, AppliedDocumentEdit>) {
+  let next = states;
+  for (const [turnId, record] of Object.entries(applied)) {
+    const previous = next[turnId];
+    if (previous?.status === 'applied') continue;
+    if (next === states) next = { ...states };
+    next[turnId] = { steps: previous?.steps || [], generated: previous?.generated || 0, error: '', status: 'applied', preview: record.preview };
+  }
+  return next;
+}
 function Answer({ text }: { text: string }) {
   const html = useMemo(() => renderMarkdown(text, '').html, [text]);
   return <article className="markdown-body chat-answer" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: html }}/>;
@@ -79,8 +102,9 @@ function ChatConversation(props: ConversationProps) {
   const [copied, setCopied] = useState('');
   const [savingComment, setSavingComment] = useState('');
   const [routingTurn, setRoutingTurn] = useState('');
-  const [editStates, setEditStates] = useState<Record<string, AgentEditState>>({});
+  const [editStates, setEditStates] = useState<Record<string, AgentEditState>>(initial.edits || {});
   const editStatesRef = useRef(editStates); editStatesRef.current = editStates;
+  const appliedEditsRef = useRef(loadAppliedEdits());
   const [storageError, setStorageError] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -108,13 +132,21 @@ function ChatConversation(props: ConversationProps) {
   }, [model, reasoningKey, reasoningEffort]);
   useEffect(() => {
     const pending = props.pendingEdit;
-    if (!pending || pending.path !== doc.path) return;
+    if (!pending) {
+      appliedEditsRef.current = loadAppliedEdits();
+      setEditStates(current => restoreAppliedEdits(current, appliedEditsRef.current));
+      return;
+    }
+    if (pending.path !== doc.path) return;
     setEditStates(current => {
       const previous = current[pending.turnId];
       if (previous?.preview?.version === pending.preview.version && previous.preview.content === pending.preview.content) return current;
       return { ...current, [pending.turnId]: { steps: [], generated: 0, error: '', status: 'done', preview: pending.preview } };
     });
   }, [doc.path, props.pendingEdit]);
+  useEffect(() => {
+    setEditStates(current => restoreAppliedEdits(current, appliedEditsRef.current));
+  }, [turns]);
 
   const syncTurn = useCallback(async (turn: ChatTurn) => {
     if (turn.status === 'generating' || turn.synced || posting.current.has(turn.id)) return;
@@ -176,9 +208,9 @@ function ChatConversation(props: ConversationProps) {
   }, [props.reference?.nonce]);
   useEffect(()=>{if(props.active&&props.reference&&loaded&&!loading)requestAnimationFrame(()=>inputRef.current?.focus({preventScroll:true}));},[props.reference?.nonce,loaded,loading]);
   useEffect(() => {
-    try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, pending, attachments, commentCitation: citation })); if(props.session.isDefault) localStorage.setItem('folio-chat-migrated:'+doc.path,'1'); localStorage.setItem('folio-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds})); setStorageError(false); }
+    try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, pending, attachments, commentCitation: citation, edits: cachedEditStates(editStates) })); if(props.session.isDefault) localStorage.setItem('folio-chat-migrated:'+doc.path,'1'); localStorage.setItem('folio-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds})); setStorageError(false); }
     catch { setStorageError(true); }
-  }, [question, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, turns, doc.path, attachments, citation, props.session.id]);
+  }, [question, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, turns, editStates, doc.path, attachments, citation, props.session.id]);
   useEffect(()=>{props.onRetain(props.session.id,generating||!!routingTurn||uploading||pending.length>0);},[generating,routingTurn,uploading,pending.length,props.session.id,props.onRetain]);
   useEffect(()=>{const receive=(event:Event)=>{const turn=(event as CustomEvent<ChatTurn>).detail;if(turn.context.path!==doc.path||turn.sessionId!==props.session.id)return;setTurns(current=>ordered([...new Map([...current,turn].map(item=>[item.id,item])).values()]));if(turn.synced)void request<ChatSession>('/api/ai/sessions/'+props.session.id).then(props.onSessionUpdate).catch(()=>{});};window.addEventListener('folio-chat-turn-saved',receive);window.addEventListener('folio-chat-turn-pending',receive);return()=>{window.removeEventListener('folio-chat-turn-saved',receive);window.removeEventListener('folio-chat-turn-pending',receive);};},[doc.path,props.session.id]);
   useEffect(() => {
