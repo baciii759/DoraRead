@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -78,6 +79,22 @@ func TestReleaseArtifactValidation(t *testing.T) {
 	info, _ := os.Stat(filepath.Join(staging, "folio-server"))
 	if info.Mode().Perm() != 0755 {
 		t.Fatal("executable permissions missing")
+	}
+}
+
+func TestReleasePermissionsWithPrivateReceiverUmask(t *testing.T) {
+	previous := syscall.Umask(0077)
+	defer syscall.Umask(previous)
+	manifest, entries := fixtureManifest()
+	staging := t.TempDir()
+	if _, err := unpackArtifact(archiveFixture(t, manifest, entries), staging, fixtureClaims()); err != nil {
+		t.Fatal(err)
+	}
+	for file, expected := range map[string]os.FileMode{".": 0755, "bin": 0755, "dist": 0755, "folio-server": 0755, "bin/folio-openai": 0755, "bin/folio-proxy-refresh": 0755, "dist/index.html": 0644, "release.json": 0644} {
+		info, err := os.Stat(filepath.Join(staging, file))
+		if err != nil || info.Mode().Perm() != expected {
+			t.Fatalf("%s must have mode %o", file, expected)
+		}
 	}
 }
 

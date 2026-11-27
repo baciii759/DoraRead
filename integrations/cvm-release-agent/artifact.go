@@ -194,6 +194,22 @@ func unpackArtifact(archive, staging string, claims Claims) (Manifest, error) {
 	if err = os.WriteFile(filepath.Join(staging, "release.json"), manifestData, 0644); err != nil {
 		return manifest, err
 	}
+	// The receiver intentionally runs with umask 0077. Application processes run
+	// as folio and need explicit modes after the complete bundle is verified.
+	if err = filepath.WalkDir(staging, func(file string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		mode := os.FileMode(0644)
+		rel, _ := filepath.Rel(staging, file)
+		name := filepath.ToSlash(rel)
+		if entry.IsDir() || name == "folio-server" || name == "bin/folio-openai" || name == "bin/folio-proxy-refresh" {
+			mode = 0755
+		}
+		return os.Chmod(file, mode)
+	}); err != nil {
+		return manifest, errors.New("cannot set application release permissions")
+	}
 	return manifest, nil
 }
 
