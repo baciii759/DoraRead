@@ -15,6 +15,7 @@ import AIChat from './components/AIChat';
 import AISupplement from './components/AISupplement';
 import SkillsPanel from './components/Skills';
 import { saveChatTurn } from './cloud/chat-storage';
+import { loadPendingEdits, savePendingEdits } from './cloud/edit-storage';
 import type { AIContext, AIResult, ChatTurn, SupplementPreview, ChatSession, AIReference, CommentCitation, DocumentEditPreview, PendingDocumentEdit } from './cloud/ai';
 
 const defaultPrefs: Preferences = { theme: 'light', fontSize: 17, lineHeight: 1.9, contentWidth: 740, fontFamily: 'sans', sidebar: true, comments: true, author: '我', restoreSession: true, showLineNumbers: true };
@@ -31,7 +32,7 @@ export default function App() {
   const [chatReferences, setChatReferences] = useState<Record<string, AIReference>>({});
   const [chatSessionRequests,setChatSessionRequests]=useState<Record<string,{id:string;nonce:number}>>({});
   const [chatSupplement, setChatSupplement] = useState<ChatTurn | null>(null);
-  const [pendingEdits, setPendingEdits] = useState<Record<string, PendingDocumentEdit | undefined>>({});
+  const [pendingEdits, setPendingEdits] = useState<Record<string, PendingDocumentEdit | undefined>>(() => loadPendingEdits());
   const [skillsRevision, setSkillsRevision] = useState(0);
   const aiCommentIdRef = useRef('');
   const [docs, setDocs] = useState<ReaderDocument[]>([]);
@@ -89,6 +90,9 @@ export default function App() {
 
   const notify = useCallback((text: string) => setToast({ text, id: Date.now() }), []);
   const report = useCallback((error: unknown) => notify(errorText(error)), [notify]);
+  useEffect(() => {
+    if (!savePendingEdits(pendingEdits) && Object.keys(pendingEdits).length) notify('待确认修改无法保存在本机，刷新后可能丢失');
+  }, [pendingEdits, notify]);
   const commitDocs = useCallback((next: ReaderDocument[]) => { docsRef.current = next; setDocs(next); }, []);
   const accept = useCallback((result: OpenResult, preferred?: string | null) => {
     const current = [...docsRef.current];
