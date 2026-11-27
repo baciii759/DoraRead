@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,17 @@ import { fileURLToPath } from 'node:url';
 export function deploymentOrigin(host){
   if(!host||/[\s\/@?#]/.test(host))throw Error('The private deployment host is missing or invalid');
   const url=new URL('https://'+host);if(url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('Invalid private deployment host');return url.origin;
+}
+export function postArtifact(url,headers,archive,requester=https.request){
+  return new Promise((resolve,reject)=>{
+    let body;const request=requester(url,{method:'POST',headers,signal:AbortSignal.timeout(28*60*1000)},response=>{
+      const chunks=[];let bytes=0;
+      response.on('data',chunk=>{bytes+=chunk.length;if(bytes>65536){request.destroy(new Error('Deployment receipt is too large'));return;}chunks.push(chunk);});
+      response.on('error',reject);response.on('end',()=>resolve(new Response(Buffer.concat(chunks),{status:response.statusCode||502})));
+    });
+    request.on('error',error=>{body?.destroy();reject(error);});
+    body=createReadStream(archive);body.on('error',error=>request.destroy(error));body.pipe(request);
+  });
 }
 export async function deploy(env=process.env){
   const origin=deploymentOrigin(env.FOLIO_DEPLOY_HOST);
@@ -18,7 +30,7 @@ export async function deploy(env=process.env){
   let identityResponse;try{identityResponse=await fetch(identityURL,{headers:{Authorization:'Bearer '+env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('GitHub OIDC request failed');}
   if(!identityResponse.ok)throw Error('GitHub did not issue a deployment identity');const identity=await identityResponse.json();if(typeof identity.value!=='string'||identity.value.length>16384)throw Error('GitHub returned an invalid deployment identity');
   let response;
-  try{response=await fetch(origin+'/_folio/release',{method:'POST',headers:{Authorization:'Bearer '+identity.value,'Content-Type':'application/gzip','Content-Length':String(meta.bytes),'X-Folio-Artifact-SHA256':meta.sha256},body:createReadStream(archive),duplex:'half',redirect:'error',signal:AbortSignal.timeout(28*60*1000)});}catch{throw Error('CVM deployment connection failed; inspect the receiver log or rerun this workflow');}
+  try{response=await postArtifact(origin+'/_folio/release',{Authorization:'Bearer '+identity.value,'Content-Type':'application/gzip','Content-Length':String(meta.bytes),'X-Folio-Artifact-SHA256':meta.sha256},archive);}catch{throw Error('CVM deployment connection failed; inspect the receiver log or rerun this workflow');}
   let receipt;try{receipt=await response.json();}catch{throw Error('CVM returned an invalid deployment receipt');}
   if(!response.ok)throw Error('CVM deployment failed: '+(typeof receipt.error==='string'&&/^[a-z_]+$/.test(receipt.error)?receipt.error:'receiver_error'));
   if(!['deployed','already_deployed','superseded'].includes(receipt.status))throw Error('Unknown deployment status');
