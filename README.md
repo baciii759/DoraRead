@@ -52,9 +52,9 @@ App 从不入库的本机配置读取 HTTPS 服务地址。迁移后的本机已
 
 在「阅读设置 → AI Skill」或对话中的「管理 Skill」中，新建、编辑、导入或删除规则。可导入 32 KB 以内的 `SKILL.md`、Markdown 或文本文件，也可选择 ZIP。ZIP 可以将 `SKILL.md` 放在根目录或文件夹内，但必须只包含一个规则文件。导入先填入编辑区，确认后点击「保存 Skill」。
 
-ZIP 文件上限为 5 MB，解压后合计不超过 2 MB、最多 128 个条目，其中 `SKILL.md` 仍限制为 32 KB 的 UTF-8 文本。仅读取规则文件，其余附件不会导入或执行，界面会显示被忽略的数量。声明 `disable-model-invocation: true` 的规则导入时默认按需选择。配置保存在 CVM 的 SQLite 数据库，包含在资料库备份中，不进入 Git。
+ZIP 文件上限为 5 MB，解压后合计不超过 2 MB、最多 128 个条目，其中 `SKILL.md` 仍限制为 32 KB 的 UTF-8 文本。仅读取规则文件，其余附件不会导入或执行，界面会显示被忽略的数量。声明 `disable-model-invocation: true` 的规则导入时默认按需选择。启用 DoraEval 时配置保存在 DoraEval；未启用时保留在 CVM 的 SQLite 数据库中。两种来源都不进入 Git。
 
-「提问时默认选中」决定新提问窗口的初始选择，每次可选择最多 8 个 Skill，总规则不超过 64 KB。规则通过 Responses API 的 `instructions` 传递，提问与文档内容作为参考资料单独发送。全文提问与补充整理支持 512 KB 以内的文档；补充预览只生成新增片段，由应用按标题位置插入，确认后使用原有版本校验保存。
+「提问时默认选中」决定新提问窗口的初始选择，每次可选择最多 8 个 Skill，总规则不超过 64 KB。规则通过 Responses API 的 `instructions` 传递，提问与文档内容作为参考资料单独发送。接入 DoraEval 后，Skill 列表和规则以 DoraEval 为来源，界面中的新建、编辑和删除会直接写入 DoraEval；DoraEval 未配置或暂不可用时回退本机 SQLite 中的旧配置。全文提问与补充整理支持 512 KB 以内的文档；补充预览只生成新增片段，由应用按标题位置插入，确认后使用原有版本校验保存。
 
 OpenAI 由 `integrations/openai-cvm-service/` 中的 CVM 服务调用 Responses API，DeepSeek 继续通过已有网关处理。密钥和订阅配置保存在 CVM 私有目录，不进入浏览器、安装包或 Git。两种 API 均可在 Mac 关闭后继续使用。
 
@@ -182,6 +182,12 @@ COPYFILE_DISABLE=1 tar -czf deploy/folio-web.tar.gz dist examples deploy/Caddyfi
 ### AI 连接
 
 CVM 的 `/var/lib/folio/ai.json` 指向本机双 API 网关。网关分别处理 DeepSeek 和 OpenAI；OpenAI 使用独立的 CVM 服务，必要时通过仅监听本机的订阅代理出网。两种 API 均可在 Mac 关闭后继续使用。`/api/ai/models` 和 `/api/ai/ask` 要求登录，提问接口还检查文档版本、模型、输入长度和并发数量。生成过程中不持有资料库锁；关闭请求会向上游传递取消操作。
+
+### DoraEval
+
+Folio 可选接入同机 DoraEval。在 `/etc/folio/folio.env` 设置 `DORAEVAL_BASE_URL` 后，阅读、Agent 路由、文档修改和全文补充的系统提示词从 DoraEval Prompt 获取，Skill 列表从 DoraEval 读取并写回，四类 AI 请求会上报包含 `AGENT`、`RETRIEVER`、`LLM` Span 的 Trace。Prompt 和 Skill 默认缓存 60 秒，可用 `DORAEVAL_CACHE_TTL` 调整；DoraEval 不可用时使用代码内置提示词和本机旧 Skill，避免对话完全中断。
+
+首次接入可运行一次 `folio-server -data /var/lib/folio -sync-doraeval`。该命令只创建缺失的托管 Prompt，并把本地旧 Skill 复制到 DoraEval，不覆盖已有远端内容。服务名固定为 `folio-reader`，Agent 版本使用当前发布版本与提交号。DoraEval 需要的变量见 `deploy/folio.env.example`。
 
 新增的 [CVM OpenAI 服务](integrations/openai-cvm-service/README.md) 提供静态 Go 二进制、systemd 服务、每日订阅更新和节点自动切换。密钥、订阅 URL 和节点配置保存在 CVM 私有目录中。订阅更新先校验、热加载并测试出口，通过后才保存；失败时保留或恢复上一份可用配置。当前部署每天北京时间 04:00 更新订阅，每 60 秒检测节点。
 

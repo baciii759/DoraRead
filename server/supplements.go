@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/baciii759/DoraEval/sdk/go/doraeval"
 )
 
 type SupplementInput struct {
@@ -525,10 +527,11 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(400, "请选择有效的整理范围"))
 		return
 	}
+	trace := s.startAITrace("FolioDocumentSupplement", input.Question, input.SessionID)
+	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document and conversation", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	var source []byte
-	var skills string
 	var storedTurns []ChatTurn
 	if err == nil && doc.Version != input.Version {
 		err = fail(409, "原文已更新，请关闭提问窗口后重新打开")
@@ -539,9 +542,6 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		source, err = s.contents(doc)
 	}
-	if err == nil {
-		skills, err = s.skillInstructions(input.SkillIDs)
-	}
 	if err == nil && input.SessionID != "" && input.ConversationScope == "conversation" {
 		var session ChatSession
 		session, err = s.resolveChatSession(doc.ID, input.SessionID)
@@ -550,11 +550,27 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	if err == nil {
+		documentSpan.End(fmt.Sprintf("%d bytes, %d stored turns", len(source), len(storedTurns)), nil)
+	} else {
+		documentSpan.End("", err)
+	}
 	if err != nil {
+		trace.finish("", err)
 		aiError(w, err)
 		return
 	}
+	skillSpan := trace.startSpan(doraeval.SpanRetriever, "load selected skills", strings.Join(input.SkillIDs, ","))
+	skills, err := s.skillInstructions(r.Context(), input.SkillIDs)
+	if err != nil {
+		skillSpan.End("", err)
+		trace.finish("", err)
+		aiError(w, err)
+		return
+	}
+	skillSpan.End(fmt.Sprintf("%d bytes", len(skills)), nil)
 	if len(source) > maxAIContextBytes {
+		trace.finish("", fail(413, "文档超过 512 KB，暂不能整理全文补充"))
 		aiError(w, fail(413, "文档超过 512 KB，暂不能整理全文补充"))
 		return
 	}
@@ -570,11 +586,13 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	if input.Mode != "auto" {
 		_, found := findSection(sections, input.TargetID)
 		if !found && (input.Mode != "new" || input.TargetID != "root") {
+			trace.finish("", fail(400, "请选择有效的补充章节"))
 			aiError(w, fail(400, "请选择有效的补充章节"))
 			return
 		}
 	}
 	if err := s.checkAIModel(r.Context(), input.Model, ""); err != nil {
+		trace.finish("", err)
 		aiError(w, err)
 		return
 	}
@@ -582,6 +600,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	case s.ai.slots <- struct{}{}:
 		defer func() { <-s.ai.slots }()
 	default:
+		trace.finish("", fail(429, "已有提问正在生成，请稍后再试"))
 		aiError(w, fail(429, "已有提问正在生成，请稍后再试"))
 		return
 	}
@@ -594,6 +613,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		return supplementEvent(w, controller, event, value)
 	}
 	failSupplement := func(err error) {
+		trace.finish("", err)
 		if !input.Stream {
 			aiError(w, err)
 			return
@@ -611,7 +631,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	basePrompt := "请依据以下资料整理文档补充：\n" + string(data)
-	instructions := aiReaderInstructions + skills + "\n\n" + supplementInstructions + "\n\n" + supplementValidationRules
+	instructions := s.promptFor(r.Context(), doraPromptSupplement, trace) + "\n\n" + skills
 	var preview Object
 	var previous string
 	var lastIssues []supplementValidationIssue
@@ -633,8 +653,14 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		if attempt > 1 {
 			prompt += supplementCorrectionPrompt(previous, lastIssues)
 		}
+		llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prompt)
+		if llmSpan != nil && llmSpan.span != nil {
+			llmSpan.span.Model = input.Model
+			llmSpan.span.Provider = "openai-compatible"
+		}
 		response, err := s.ai.stream(ctx, input.Model, prompt, instructions, supplementFormat())
 		if err != nil {
+			llmSpan.End("", err)
 			failSupplement(err)
 			return
 		}
@@ -658,8 +684,17 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 				return send("progress", Object{"generated": progress.Generated})
 			}
 		}
-		result, collectErr := collectAIJSONObserved(response.Body, observe)
+		var captured captureObserver
+		combinedObserve := func(progress supplementProgress) error {
+			_ = captured.Observe(progress)
+			if observe != nil {
+				return observe(progress)
+			}
+			return nil
+		}
+		result, collectErr := collectAIJSONObserved(response.Body, combinedObserve)
 		_ = response.Body.Close()
+		llmSpan.End(captured.output.String(), collectErr)
 		if collectErr != nil {
 			if ctx.Err() != nil {
 				failSupplement(fail(504, "补充整理超时，请缩小本次范围后重试"))
@@ -722,7 +757,9 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Stream {
 		_ = send("done", preview)
+		trace.finish(fmt.Sprint(preview["summary"]), nil)
 		return
 	}
+	trace.finish(fmt.Sprint(preview["summary"]), nil)
 	jsonResponse(w, 200, preview)
 }

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/baciii759/DoraEval/sdk/go/doraeval"
 )
 
 type AgentRouteDecision struct {
@@ -103,6 +105,12 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	trace := s.startAITrace("FolioAgentRoute", input.Question, input.SessionID)
+	failTrace := func(err error) {
+		trace.finish("", err)
+		aiError(w, err)
+	}
+	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document context", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	title := ""
@@ -113,19 +121,24 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	if err == nil {
+		documentSpan.End(title, nil)
+	} else {
+		documentSpan.End("", err)
+	}
 	if err != nil {
-		aiError(w, err)
+		failTrace(err)
 		return
 	}
 	if err := s.checkAIModel(r.Context(), input.Model, ""); err != nil {
-		aiError(w, err)
+		failTrace(err)
 		return
 	}
 	select {
 	case s.ai.slots <- struct{}{}:
 		defer func() { <-s.ai.slots }()
 	default:
-		aiError(w, fail(429, "已有生成任务正在运行，请稍后再试"))
+		failTrace(fail(429, "已有生成任务正在运行，请稍后再试"))
 		return
 	}
 
@@ -149,21 +162,32 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	response, err := s.ai.stream(ctx, input.Model, "判断以下 Agent 请求应走 answer 还是 edit：\n"+prompt.String(), agentRouteInstructions, agentRouteFormat())
+	routePrompt := "判断以下 Agent 请求应走 answer 还是 edit：\n" + prompt.String()
+	instructions := s.promptFor(ctx, doraPromptRoute, trace)
+	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, routePrompt)
+	if llmSpan != nil && llmSpan.span != nil {
+		llmSpan.span.Model = input.Model
+		llmSpan.span.Provider = "openai-compatible"
+	}
+	response, err := s.ai.stream(ctx, input.Model, routePrompt, instructions, agentRouteFormat())
 	if err != nil {
-		aiError(w, err)
+		llmSpan.End("", err)
+		failTrace(err)
 		return
 	}
 	defer response.Body.Close()
-	value, err := collectAIJSONLimited(response.Body, nil, 4096)
+	var captured captureObserver
+	value, err := collectAIJSONLimited(response.Body, captured.Observe, 4096)
+	llmSpan.End(captured.output.String(), err)
 	if err != nil {
-		aiError(w, err)
+		failTrace(err)
 		return
 	}
 	action, err := decodeAgentRouteDecision(value)
 	if err != nil {
-		aiError(w, err)
+		failTrace(err)
 		return
 	}
+	trace.finish(action, nil)
 	jsonResponse(w, 200, Object{"action": action})
 }

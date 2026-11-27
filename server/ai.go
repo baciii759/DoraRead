@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/baciii759/DoraEval/sdk/go/doraeval"
 )
 
 // Reuses the local openai-stream-service protocol. Credentials stay in that service.
@@ -365,10 +367,16 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		sendError(400, "历史问答过长，请开始新的提问")
 		return
 	}
+	trace := s.startAITrace("FolioReaderAsk", input.Question, input.SessionID)
+	failTrace := func(err error) {
+		trace.finish("", err)
+		aiError(w, err)
+	}
+	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document context", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	title := ""
-	var fullContent, skillRules string
+	var fullContent string
 	var files []attachmentBlob
 	var citation *CommentCitation
 	if err == nil {
@@ -385,9 +393,6 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 			fullContent = string(content)
 		}
 		if err == nil {
-			skillRules, err = s.skillInstructions(input.SkillIDs)
-		}
-		if err == nil {
 			citation, err = s.resolveCommentCitation(doc, input.CommentCitation)
 		}
 		if err == nil {
@@ -395,19 +400,32 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	if err == nil {
+		documentSpan.End(fmt.Sprintf("%s, %d bytes", title, len(fullContent)), nil)
+	} else {
+		documentSpan.End("", err)
+	}
 	if err != nil {
-		aiError(w, err)
+		failTrace(err)
 		return
 	}
+	skillSpan := trace.startSpan(doraeval.SpanRetriever, "load selected skills", strings.Join(input.SkillIDs, ","))
+	skillRules, err := s.skillInstructions(r.Context(), input.SkillIDs)
+	if err != nil {
+		skillSpan.End("", err)
+		failTrace(err)
+		return
+	}
+	skillSpan.End(fmt.Sprintf("%d bytes", len(skillRules)), nil)
 	if err := s.checkAIModel(r.Context(), input.Model, input.ReasoningEffort); err != nil {
-		aiError(w, err)
+		failTrace(err)
 		return
 	}
 	select {
 	case s.ai.slots <- struct{}{}:
 		defer func() { <-s.ai.slots }()
 	default:
-		sendError(429, "已有提问正在生成，请稍后再试")
+		failTrace(fail(429, "已有提问正在生成，请稍后再试"))
 		return
 	}
 	// The selected passage is quoted data, separate from the user's actual question.
@@ -438,9 +456,16 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
-	response, err := s.ai.streamMedia(ctx, input.Model, prompt, aiReaderInstructions+skillRules, input.ReasoningEffort, nil, files)
+	instructions := s.promptFor(ctx, doraPromptReader, trace) + skillRules
+	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prompt)
+	if llmSpan != nil && llmSpan.span != nil {
+		llmSpan.span.Model = input.Model
+		llmSpan.span.Provider = "openai-compatible"
+	}
+	response, err := s.ai.streamMedia(ctx, input.Model, prompt, instructions, input.ReasoningEffort, nil, files)
 	if err != nil {
-		aiError(w, err)
+		llmSpan.End("", err)
+		failTrace(err)
 		return
 	}
 	defer response.Body.Close()
@@ -448,10 +473,17 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
+	streamTrace := &tracedSSE{span: llmSpan}
+	var streamErr error
+	defer func() {
+		err := streamTrace.finish(streamErr)
+		trace.finish(streamTrace.output.String(), err)
+	}()
 	buffer := make([]byte, 4096)
 	for {
 		n, readErr := response.Body.Read(buffer)
 		if n > 0 {
+			_, _ = streamTrace.Write(buffer[:n])
 			if _, err := w.Write(buffer[:n]); err != nil {
 				return
 			}
@@ -461,6 +493,7 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		}
 		if readErr != nil {
 			if readErr != io.EOF && ctx.Err() == nil {
+				streamErr = readErr
 				_, _ = fmt.Fprint(w, "event: error\ndata: {\"message\":\"回答连接已中断，已保留收到的内容\"}\n\n")
 				_ = controller.Flush()
 			}

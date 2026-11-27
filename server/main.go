@@ -82,6 +82,7 @@ type Server struct {
 	account              Account
 	failures             map[string][]time.Time
 	ai                   *AIBridge
+	dora                 *DoraEvalService
 }
 type apiError struct {
 	Code    int
@@ -169,6 +170,10 @@ func loadServer(data, static, origin string) (*Server, error) {
 		return nil, err
 	}
 	if err := s.configureAI(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if s.dora, err = configureDoraEval(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -1168,6 +1173,7 @@ func main() {
 	examples := flag.String("examples", "../examples", "Bundled examples")
 	initialize := flag.Bool("init", false, "Read owner JSON from stdin")
 	migrateStorage := flag.Bool("migrate-storage", false, "Migrate document storage to SQLite and exit without serving requests")
+	syncDora := flag.Bool("sync-doraeval", false, "Create missing DoraEval prompts and migrate local Skills, then exit")
 	flag.Parse()
 	if *initialize {
 		var v struct {
@@ -1188,6 +1194,14 @@ func main() {
 		log.Fatal(e)
 	}
 	defer s.db.Close()
+	if *syncDora {
+		result, err := s.syncDoraAssets(context.Background())
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("DoraEval sync complete: %d prompt(s), %d skill(s)\n", result.Prompts, result.Skills)
+		return
+	}
 	if *migrateStorage {
 		fmt.Printf("SQLite storage ready: %d documents\n", len(s.library.Documents))
 		return
