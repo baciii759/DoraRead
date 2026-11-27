@@ -87,4 +87,5 @@ jobs:
       - name: Authenticate, deploy and verify
         env:
           FOLIO_DEPLOY_HOST: ${{ secrets.FOLIO_DEPLOY_HOST }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/deploy-release.mjs

@@ -77,10 +77,30 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	name := archive.Name()
 	defer os.Remove(name)
 	hash := sha256.New()
-	request.Body = http.MaxBytesReader(w, request.Body, maxArtifactBytes)
-	size, copyErr := io.Copy(io.MultiWriter(archive, hash), request.Body)
+	var size int64
+	var copyErr error
+	artifactReference := strings.HasPrefix(request.Header.Get("Content-Type"), "application/json")
+	if artifactReference {
+		var input struct {
+			URL string `json:"artifact_url"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, 32<<10))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+			archive.Close()
+			respond(w, 400, map[string]string{"error": "invalid_artifact_reference"})
+			return
+		}
+		size, copyErr = downloadArtifact(request.Context(), r.cfg, input.URL, io.MultiWriter(archive, hash))
+	} else {
+		request.Body = http.MaxBytesReader(w, request.Body, maxArtifactBytes)
+		size, copyErr = io.Copy(io.MultiWriter(archive, hash), request.Body)
+	}
 	closeErr := archive.Close()
 	if copyErr != nil || closeErr != nil || size < 1 || hex.EncodeToString(hash.Sum(nil)) != digest {
+		if artifactReference && copyErr != nil {
+			fmt.Fprintln(os.Stderr, "Artifact download rejected: "+copyErr.Error())
+		}
 		respond(w, 400, map[string]string{"error": "artifact_upload_rejected"})
 		return
 	}
