@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import https from 'node:https';
+import {Readable} from 'node:stream';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -9,16 +10,28 @@ export function deploymentOrigin(host){
   if(!host||/[\s\/@?#]/.test(host))throw Error('The private deployment host is missing or invalid');
   const url=new URL('https://'+host);if(url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('Invalid private deployment host');return url.origin;
 }
-export function postArtifact(url,headers,archive,requester=https.request){
+export function postReleaseStream(url,headers,body,requester=https.request){
   return new Promise((resolve,reject)=>{
-    let body;const request=requester(url,{method:'POST',headers,signal:AbortSignal.timeout(28*60*1000)},response=>{
+    const request=requester(url,{method:'POST',headers,signal:AbortSignal.timeout(28*60*1000)},response=>{
       const chunks=[];let bytes=0;
       response.on('data',chunk=>{bytes+=chunk.length;if(bytes>65536){request.destroy(new Error('Deployment receipt is too large'));return;}chunks.push(chunk);});
       response.on('error',reject);response.on('end',()=>resolve(new Response(Buffer.concat(chunks),{status:response.statusCode||502})));
     });
     request.on('error',error=>{body?.destroy();reject(error);});
-    body=createReadStream(archive);body.on('error',error=>request.destroy(error));body.pipe(request);
+    body.on('error',error=>request.destroy(error));body.pipe(request);
   });
+}
+export function postArtifact(url,headers,archive,requester=https.request){return postReleaseStream(url,headers,createReadStream(archive),requester);}
+export async function artifactStorageURL(env,fetcher=fetch){
+  if(!env.GITHUB_TOKEN||!/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID||''))throw Error('Workflow artifact read permission is required');
+  const api='https://api.github.com/repos/'+env.GITHUB_REPOSITORY,headers={Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+  let listing;try{const r=await fetcher(api+'/actions/runs/'+env.GITHUB_RUN_ID+'/artifacts?per_page=100',{headers,redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error();listing=await r.json();}catch{throw Error('GitHub workflow artifacts could not be listed');}
+  const artifact=listing.artifacts?.find(value=>value.name==='folio-'+env.GITHUB_SHA&&!value.expired);
+  if(!artifact||!Number.isSafeInteger(artifact.id)||artifact.id<1||(artifact.workflow_run?.id&&String(artifact.workflow_run.id)!==env.GITHUB_RUN_ID))throw Error('The artifact for this workflow commit was not found');
+  let download;try{download=await fetcher(api+'/actions/artifacts/'+artifact.id+'/zip',{headers,redirect:'manual',signal:AbortSignal.timeout(20000)});}catch{throw Error('GitHub artifact download reference could not be issued');}
+  const location=download.headers.get('location');if(download.status!==302||!location)throw Error('GitHub did not issue a temporary artifact download URL');
+  const url=new URL(location);if(url.protocol!=='https:'||url.username||url.password||!['.blob.core.windows.net','.githubusercontent.com','.actions.githubusercontent.com'].some(suffix=>url.hostname.endsWith(suffix)))throw Error('GitHub returned an unexpected artifact storage host');
+  return location;
 }
 export async function deploy(env=process.env){
   const origin=deploymentOrigin(env.FOLIO_DEPLOY_HOST);
@@ -30,7 +43,13 @@ export async function deploy(env=process.env){
   let identityResponse;try{identityResponse=await fetch(identityURL,{headers:{Authorization:'Bearer '+env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('GitHub OIDC request failed');}
   if(!identityResponse.ok)throw Error('GitHub did not issue a deployment identity');const identity=await identityResponse.json();if(typeof identity.value!=='string'||identity.value.length>16384)throw Error('GitHub returned an invalid deployment identity');
   let response;
-  try{response=await postArtifact(origin+'/_folio/release',{Authorization:'Bearer '+identity.value,'Content-Type':'application/gzip','Content-Length':String(meta.bytes),'X-Folio-Artifact-SHA256':meta.sha256},archive);}catch{throw Error('CVM deployment connection failed; inspect the receiver log or rerun this workflow');}
+  const requestHeaders={Authorization:'Bearer '+identity.value,'X-Folio-Artifact-SHA256':meta.sha256};
+  if(env.GITHUB_TOKEN){
+    const url=await artifactStorageURL(env),payload=Buffer.from(JSON.stringify({artifact_url:url}));
+    try{response=await postReleaseStream(origin+'/_folio/release',{...requestHeaders,'Content-Type':'application/json','Content-Length':String(payload.length)},Readable.from([payload]));}catch{throw Error('CVM artifact pull request failed; inspect the receiver log or rerun this workflow');}
+  }else{
+    try{response=await postArtifact(origin+'/_folio/release',{...requestHeaders,'Content-Type':'application/gzip','Content-Length':String(meta.bytes)},archive);}catch{throw Error('CVM deployment connection failed; inspect the receiver log or rerun this workflow');}
+  }
   let receipt;try{receipt=await response.json();}catch{throw Error('CVM returned an invalid deployment receipt');}
   if(!response.ok)throw Error('CVM deployment failed: '+(typeof receipt.error==='string'&&/^[a-z_]+$/.test(receipt.error)?receipt.error:'receiver_error'));
   if(!['deployed','already_deployed','superseded'].includes(receipt.status))throw Error('Unknown deployment status');
