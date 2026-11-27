@@ -106,6 +106,15 @@ function ChatConversation(props: ConversationProps) {
   useEffect(() => {
     if (reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
   }, [model, reasoningKey, reasoningEffort]);
+  useEffect(() => {
+    const pending = props.pendingEdit;
+    if (!pending || pending.path !== doc.path) return;
+    setEditStates(current => {
+      const previous = current[pending.turnId];
+      if (previous?.preview?.version === pending.preview.version && previous.preview.content === pending.preview.content) return current;
+      return { ...current, [pending.turnId]: { steps: [], generated: 0, error: '', status: 'done', preview: pending.preview } };
+    });
+  }, [doc.path, props.pendingEdit]);
 
   const syncTurn = useCallback(async (turn: ChatTurn) => {
     if (turn.status === 'generating' || turn.synced || posting.current.has(turn.id)) return;
