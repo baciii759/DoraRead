@@ -88,6 +88,9 @@ PRAGMA user_version = 1;
 	if err != nil {
 		return fail(err)
 	}
+	if err := migrateChatSessions(db); err != nil {
+		return fail(err)
+	}
 	return db, nil
 }
 

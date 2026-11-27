@@ -41,13 +41,13 @@ function publicError(error) {
   return new RequestError(status, code, messages[status] ?? '与 OpenAI 的连接失败，请稍后重试。');
 }
 
-async function chat(req, res, { client, model: defaultModel, models, transcriptionModel }, signal) {
+async function chat(req, res, { client, model: defaultModel, models, transcriptionModel, transcriptionCache }, signal) {
   const input = await readInput(req);
   const model = input.model === undefined ? defaultModel : input.model;
   if (!models.includes(model)) {
     throw new RequestError(400, 'invalid_model', '请选择模型列表中的回复模型。');
   }
-  const content = await makeContent(input, client, transcriptionModel, signal);
+  const content = await makeContent(input, client, transcriptionModel, signal, transcriptionCache);
   const stream = await client.responses.create({
     model, stream: true, store: false,
     ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
@@ -82,11 +82,11 @@ async function chat(req, res, { client, model: defaultModel, models, transcripti
 }
 
 export function createApp({ client, model, models = [model], transcriptionModel }) {
-  const options = { client, model, models, transcriptionModel };
+  const options = { client, model, models, transcriptionModel, transcriptionCache: new Map() };
   return createServer(async (req, res) => {
     const controller = new AbortController();
     res.once('close', () => controller.abort());
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(360_000)]);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     try {

@@ -248,7 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Path == "/api/health" {
-			jsonResponse(w, 200, Object{"ok": true, "version": "2.2.0", "storage": "sqlite"})
+			jsonResponse(w, 200, Object{"ok": true, "version": "2.3.0", "storage": "sqlite"})
 			return
 		}
 		if r.URL.Path == "/api/login" {
@@ -788,11 +788,16 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if r.Method != "GET" {
 			return nil, fail(405, "请求方法不支持")
 		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 		skills, err := s.skills()
 		if err != nil {
 			return nil, err
 		}
 		conversations, err := s.chatBackup()
+		if err != nil {
+			return nil, err
+		}
+		sessions, err := s.chatSessionBackup()
 		if err != nil {
 			return nil, err
 		}
@@ -810,6 +815,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if len(conversations) > 0 {
 			b, _ := json.MarshalIndent(conversations, "", "  ")
 			entry, _ := z.Create("ai-conversations.json")
+			_, _ = entry.Write(b)
+		}
+		if len(sessions) > 0 {
+			b, _ := json.MarshalIndent(sessions, "", "  ")
+			entry, _ := z.Create("ai-sessions.json")
 			_, _ = entry.Write(b)
 		}
 		for _, d := range s.library.Documents {
@@ -834,6 +844,45 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 					_, _ = entry.Write(b)
 				}
 			}
+		}
+		rows, err := s.db.Query("SELECT id,name,mime,size,document_id,session_id,content FROM ai_chat_attachments ORDER BY id")
+		if err != nil {
+			_ = z.Close()
+			return nil, err
+		}
+		attachmentIndex := []Object{}
+		for rows.Next() {
+			var id, name, kind, docID, sessionID string
+			var size int64
+			var data []byte
+			if err = rows.Scan(&id, &name, &kind, &size, &docID, &sessionID, &data); err != nil {
+				rows.Close()
+				_ = z.Close()
+				return nil, err
+			}
+			entry, e := z.Create("ai-attachments/" + id + "/" + name)
+			if e != nil {
+				rows.Close()
+				_ = z.Close()
+				return nil, e
+			}
+			if _, e = entry.Write(data); e != nil {
+				rows.Close()
+				_ = z.Close()
+				return nil, e
+			}
+			attachmentIndex = append(attachmentIndex, Object{"id": id, "name": name, "mime": kind, "size": size, "documentPath": "cloud:" + docID, "sessionId": sessionID})
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			_ = z.Close()
+			return nil, err
+		}
+		if len(attachmentIndex) > 0 {
+			entry, _ := z.Create("ai-attachments.json")
+			data, _ := json.MarshalIndent(attachmentIndex, "", "  ")
+			_, _ = entry.Write(data)
 		}
 		return nil, z.Close()
 	}

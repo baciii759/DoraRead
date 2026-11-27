@@ -10,6 +10,8 @@ private/
 backups/
 deploy/folio-server
 deploy/folio-server-local
+deploy/folio-openai
+deploy/folio-proxy-refresh
 deploy/*.tar.gz
 server/data/
 /documents/

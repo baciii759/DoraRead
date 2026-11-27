@@ -1,0 +1,22 @@
+[Unit]
+Description=Folio OpenAI API service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=folio
+Group=folio
+ExecStart=/opt/folio/bin/folio-openai -config /var/lib/folio/openai-service.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=430
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

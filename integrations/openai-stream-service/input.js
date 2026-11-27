@@ -1,4 +1,5 @@
 import { basename, extname } from 'node:path';
+import { createHash } from 'node:crypto';
 
 const maxBytes = 20 * 1024 * 1024;
 const maxFiles = 8;
@@ -68,6 +69,28 @@ export async function readInput(request) {
     model = json.model;
     instructions = json.instructions;
     format = json.format;
+
+  } else {
+    let form;
+    try {
+      form = await new Response(body, { headers: { 'Content-Type': header } }).formData();
+    } catch {
+      throw new RequestError(400, 'invalid_form', '附件表单格式有误，请重新选择文件并发送。');
+    }
+    if ([...form.keys()].some(k => !['prompt', 'model', 'files', 'instructions', 'format'].includes(k)) ||
+        ['prompt', 'model', 'instructions', 'format'].some(key => form.getAll(key).length > 1)) {
+      throw new RequestError(400, 'invalid_fields', '表单可包含 prompt、model、instructions、format 和多个 files 字段。');
+    }
+    prompt = form.get('prompt') ?? '';
+    model = form.get('model') ?? undefined;
+    instructions = form.get('instructions') ?? undefined;
+    if (form.has('format')) { try { format = JSON.parse(form.get('format')); } catch { throw new RequestError(400, 'invalid_format', 'format 必须是有效的 JSON Schema。'); } }
+    const attachments = form.getAll('files');
+    if (attachments.length > maxFiles) {
+      throw new RequestError(400, 'too_many_files', '每次最多发送 8 个附件。');
+    }
+    files = attachments.map(checkFile);
+  }
     if (instructions !== undefined && (typeof instructions !== 'string' || Buffer.byteLength(instructions) > 80000)) {
       throw new RequestError(400, 'invalid_instructions', 'instructions 必须是 80 KB 以内的文本。');
     }
@@ -78,25 +101,6 @@ export async function readInput(request) {
         Buffer.byteLength(JSON.stringify(format)) > 64000)) {
       throw new RequestError(400, 'invalid_format', 'format 必须是有效的严格 JSON Schema 对象。');
     }
-  } else {
-    let form;
-    try {
-      form = await new Response(body, { headers: { 'Content-Type': header } }).formData();
-    } catch {
-      throw new RequestError(400, 'invalid_form', '附件表单格式有误，请重新选择文件并发送。');
-    }
-    if ([...form.keys()].some(k => !['prompt', 'model', 'files'].includes(k)) ||
-        form.getAll('prompt').length > 1 || form.getAll('model').length > 1) {
-      throw new RequestError(400, 'invalid_fields', '表单可包含一个 prompt、一个 model 和多个 files 字段。');
-    }
-    prompt = form.get('prompt') ?? '';
-    model = form.get('model') ?? undefined;
-    const attachments = form.getAll('files');
-    if (attachments.length > maxFiles) {
-      throw new RequestError(400, 'too_many_files', '每次最多发送 8 个附件。');
-    }
-    files = attachments.map(checkFile);
-  }
   if (prompt !== undefined && typeof prompt !== 'string') {
     throw new RequestError(400, 'invalid_prompt', 'prompt 必须是文本。');
   }
@@ -107,21 +111,27 @@ export async function readInput(request) {
   return { prompt, files, model, instructions, format };
 }
 
-export async function makeContent({ prompt, files }, client, transcriptionModel, signal) {
+export async function makeContent({ prompt, files }, client, transcriptionModel, signal, transcriptionCache) {
   const content = [];
   if (prompt) content.push({ type: 'input_text', text: prompt });
   for (const { file, name, mime } of files) {
     signal.throwIfAborted();
     if (mime.startsWith('audio/')) {
+      const cacheKey = transcriptionModel + ':' + createHash('sha256').update(Buffer.from(await file.arrayBuffer())).digest('hex');
+      let text = transcriptionCache?.get(cacheKey);
+      if (!text) {
       const transcription = await client.audio.transcriptions.create({
         model: transcriptionModel,
         file: new File([file], name, { type: mime }),
         response_format: 'json',
       }, { signal });
-      if (!transcription.text?.trim()) {
+      text = transcription.text?.trim();
+      if (!text) {
         throw new RequestError(422, 'empty_transcript', '未识别到语音，请检查录音内容后重试。');
       }
-      content.push({ type: 'input_text', text: '语音附件「' + name + '」的转写\n' + transcription.text });
+      if (!signal.aborted && transcriptionCache) { transcriptionCache.set(cacheKey, text); while (transcriptionCache.size > 32) transcriptionCache.delete(transcriptionCache.keys().next().value); }
+      }
+      content.push({ type: 'input_text', text: '语音附件「' + name + '」的转写\n' + text });
       continue;
     }
     const encoded = Buffer.from(await file.arrayBuffer()).toString('base64');

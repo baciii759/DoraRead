@@ -34,7 +34,7 @@ try {
 }
 const server = createApp({
   client, model, models,
-  transcriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-mini-transcribe',
+  transcriptionModel: process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe',
 });
 server.listen(port, '127.0.0.1', () => {
   console.log('服务已启动 http://127.0.0.1:' + port);

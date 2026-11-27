@@ -1,0 +1,8 @@
+{
+  "subscriptionURL": "https://subscription.example.com/clash?token=replace-with-private-token",
+  "configPath": "/var/lib/folio/ai-proxy/config.yaml",
+  "dataDirectory": "/var/lib/folio/ai-proxy",
+  "mihomoBinary": "/opt/folio/bin/mihomo",
+  "proxyURL": "http://127.0.0.1:17890",
+  "nodePattern": "美国|🇺🇸|日本|🇯🇵|新加坡|🇸🇬"
+}
