@@ -1,0 +1,8 @@
+{
+  "listen": "127.0.0.1:18790",
+  "apiKeyFile": "/var/lib/folio/openai-api-key",
+  "apiBaseURL": "https://api.openai.com/v1",
+  "defaultModel": "gpt-5.4-mini",
+  "models": ["gpt-5.4-mini", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna", "gpt-5.5", "gpt-5.4"],
+  "transcriptionModel": "gpt-transcribe"
+}

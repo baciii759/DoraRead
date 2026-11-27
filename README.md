@@ -167,18 +167,18 @@ COPYFILE_DISABLE=1 tar -czf deploy/folio-web.tar.gz dist examples deploy/Caddyfi
 
 ### AI 连接
 
-CVM 的 `/var/lib/folio/ai.json` 指向 `http://127.0.0.1:18787`，仅通过本机回环端口访问加密转发。`/api/ai/models` 和 `/api/ai/ask` 要求登录，提问接口还检查文档版本、模型、输入长度和并发数量。生成过程中不持有资料库锁；关闭请求会向上游传递取消操作。
+CVM 的 `/var/lib/folio/ai.json` 指向本机双 API 网关。网关分别处理 DeepSeek 和 OpenAI；OpenAI 使用独立的 CVM 服务，必要时通过仅监听本机的订阅代理出网。两种 API 均可在 Mac 关闭后继续使用。`/api/ai/models` 和 `/api/ai/ask` 要求登录，提问接口还检查文档版本、模型、输入长度和并发数量。生成过程中不持有资料库锁；关闭请求会向上游传递取消操作。
 
-Mac 上的 `com.folio.ai-bridge` LaunchAgent 在用户登录后启动，连接中断时由 launchd 重新启动。服务调用配置目录中的 `openai-stream-service/app.js`，在 `127.0.0.1:18788` 监听；SSH 只在 CVM 回环地址开放转发端口。桥接配置位于 `~/.config/folio-ai-bridge/`，日志位于 `~/Library/Logs/folio-ai-bridge/`。移动项目目录后需要重新安装 LaunchAgent。
+新增的 [CVM OpenAI 服务](integrations/openai-cvm-service/README.md) 提供静态 Go 二进制、systemd 服务、每日订阅更新和节点自动切换。密钥、订阅 URL 和节点配置保存在 CVM 私有目录中。订阅更新先校验、热加载并测试出口，通过后才保存；失败时保留或恢复上一份可用配置。当前部署每天北京时间 04:00 更新订阅，每 60 秒检测节点。
 
-首次克隆后，安装仓库内 AI 服务的依赖，并在 `~/.config/openai-stream-service/api-key` 配置 OpenAI API Key。密钥文件权限应为 `0600`。安装或更新连接时，提供 SSH 密钥和已核验的主机指纹文件：
+仓库仍保留原 Mac 桥接服务，用于本地开发或迁移回滚。旧的 `com.folio.ai-bridge` LaunchAgent 调用 `integrations/openai-stream-service`，监听 `127.0.0.1:18788`，通过 SSH 转发到 CVM 的回环端口。桥接配置位于 `~/.config/folio-ai-bridge/`，日志位于 `~/Library/Logs/folio-ai-bridge/`。需要恢复旧连接时，先配置本机 `~/.config/openai-stream-service/api-key`，再提供 SSH 密钥和已核验的主机指纹文件：
 
 ```bash
 npm --prefix integrations/openai-stream-service ci
 FOLIO_SSH_TARGET=deploy-user@your-server node scripts/install-ai-bridge.mjs /path/to/ssh-key.pem /path/to/known_hosts
 ```
 
-安装脚本使用 `~/.config/openai-stream-service/api-key`，将 SSH 密钥副本保存在权限为 `0700` 的配置目录中，密钥文件权限为 `0600`。SSH 目标写入同一私有目录的 `config.json`，不硬编码在脚本中。默认使用仓库内的 AI 服务；第三个参数可以指定已有 `openai-stream-service` 目录。已安装服务继续使用原配置，上传代码不会重启服务。
+安装脚本将 SSH 密钥副本保存在权限为 `0700` 的配置目录中，密钥文件权限为 `0600`。SSH 目标写入同一私有目录的 `config.json`，不硬编码在脚本中。第三个参数可以指定已有 `openai-stream-service` 目录。恢复桥接服务后，还需将网关的 OpenAI 上游改回对应转发端口；不要覆盖 DeepSeek 设置。
 
 ## 数据与迁移
 
