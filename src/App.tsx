@@ -15,7 +15,7 @@ import AIChat from './components/AIChat';
 import AISupplement from './components/AISupplement';
 import SkillsPanel from './components/Skills';
 import { saveChatTurn } from './cloud/chat-storage';
-import { loadPendingEdits, savePendingEdits } from './cloud/edit-storage';
+import { loadPendingEdits, saveAppliedEdit, savePendingEdits } from './cloud/edit-storage';
 import type { AIContext, AIResult, ChatTurn, SupplementPreview, ChatSession, AIReference, CommentCitation, DocumentEditPreview, PendingDocumentEdit } from './cloud/ai';
 
 const defaultPrefs: Preferences = { theme: 'light', fontSize: 17, lineHeight: 1.9, contentWidth: 740, fontFamily: 'sans', sidebar: true, comments: true, author: '我', restoreSession: true, showLineNumbers: true };
@@ -333,6 +333,7 @@ export default function App() {
   }
   async function applyDocumentEdit(preview: DocumentEditPreview) {
     const doc = docsRef.current.find(value => value.path === preview.path);
+    const pending = pendingEdits[preview.path];
     if (!doc || doc.readonly) throw new Error('这份文档无法修改，请创建副本后再修改');
     if (doc.version !== preview.version) throw new Error('修改期间原文已更新，请重新发起修改');
     if (buffersRef.current[doc.path] !== undefined && buffersRef.current[doc.path] !== doc.content) throw new Error('源文有未保存的修改，请先保存，避免覆盖草稿');
@@ -346,6 +347,7 @@ export default function App() {
     buffersRef.current = next;
     setBuffers(next);
     setExternalChanged(previous => ({ ...previous, [doc.path]: false }));
+    if (pending) saveAppliedEdit(pending);
     setPendingEdits(previous => {
       if (!(doc.path in previous)) return previous;
       const next = { ...previous };
