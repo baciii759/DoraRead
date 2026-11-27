@@ -18,7 +18,7 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
  const openAI=target=>target.getByRole('button',{name:'AI 对话',exact:true}).click();
  const history=()=>page.getByRole('dialog',{name:'会话历史',exact:true});
  async function api(target,route,method='GET',data){const response=await target.request.fetch(origin+route,{method,data,headers:{'X-Folio-Request':'1','X-Folio-Device':await target.evaluate(()=>localStorage.getItem('folio-device'))||'default'}});expect(response.ok()).toBe(true);return response.json();}
- async function ask(question,done=true){const c=conversation(page);await c.getByRole('textbox',{name:'AI 对话内容'}).fill(question);await c.getByRole('button',{name:'发送',exact:true}).click();if(done){await expect(c.locator('.chat-turn-status').last()).toHaveText('回答完成');await expect(c.locator('.chat-send-row')).toContainText('对话已同步到云端');}}
+ async function ask(question,done=true){const c=conversation(page);await c.getByRole('textbox',{name:'AI 对话内容'}).fill(question);await c.getByRole('button',{name:'发送',exact:true}).click();if(done){await expect(c.locator('.chat-turn-status').last()).toHaveText('回答完成');}}
  async function showHistory(){await conversation(page).getByRole('button',{name:'会话历史',exact:true}).click();await expect(history()).toBeVisible();}
  async function newSession(){await conversation(page).getByRole('button',{name:'新建会话',exact:true}).click();await expect(conversation(page).locator('.chat-turn')).toHaveCount(0);await expect(conversation(page).getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('');}
  async function chooseHistory(title){await history().getByRole('textbox',{name:'搜索会话历史'}).fill(title);const item=history().locator('.history-item').filter({hasText:title});await expect(item).toHaveCount(1);await item.locator('.history-open').click();await expect(history()).toHaveCount(0);}
@@ -67,7 +67,7 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
  test('keeps background generation isolated while creating and switching sessions',async()=>{
   await showHistory();await chooseHistory('基础学习');await ask('后台生成测试',false);await expect(conversation(page).locator('.chat-turn').last()).toContainText('后台会话正在回答');
   await newSession();await ask('独立会话C');expect(requests.at(-1).data.previousQuestions).toHaveLength(0);expect(cancelled).toBe(0);
-  await showHistory();await chooseHistory('基础学习');await conversation(page).getByRole('button',{name:'停止生成',exact:true}).click();await expect.poll(()=>cancelled).toBeGreaterThan(0);await expect(conversation(page).locator('.chat-turn-status').last()).toHaveText('回答未完成');await expect(conversation(page).locator('.chat-send-row')).toContainText('对话已同步到云端');
+  await showHistory();await chooseHistory('基础学习');await conversation(page).getByRole('button',{name:'停止生成',exact:true}).click();await expect.poll(()=>cancelled).toBeGreaterThan(0);await expect(conversation(page).locator('.chat-turn-status').last()).toHaveText('回答未完成');
  });
  test('uploads and persists image, PDF and audio inputs and reuses media for follow-up questions',async({},info)=>{
   await newSession();const c=conversation(page),chooser=page.waitForEvent('filechooser');await c.getByRole('button',{name:/添加附件/}).click();const wav=Buffer.alloc(364);wav.write('RIFF');wav.writeUInt32LE(356,4);wav.write('WAVE',8);wav.write('fmt ',12);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(320,40);

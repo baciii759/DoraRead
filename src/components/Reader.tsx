@@ -1,6 +1,6 @@
 import { folio, isCloud } from '../platform';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Copy, MessageSquare, MessageSquarePlus, Sparkles } from 'lucide-react';
+import { BookmarkPlus, Copy, Highlighter, MessageSquare, MessageSquarePlus, Sparkles } from 'lucide-react';
 import DOMPurify from 'dompurify';
 import { captureSelection, findMatches, locateAnchor, makeAnchor, plainText, rangeForOffsets } from '../lib/anchors';
 import { renderMarkdown, wordCount } from '../lib/markdown';
@@ -12,6 +12,7 @@ interface Props {
   onHeadings: (headings: Heading[]) => void; onActiveHeading: (id: string) => void;
   onSelection: (value: SelectionInfo | null) => void; selection: SelectionInfo | null;
   onComment: (anchor: Anchor) => void; onBookmark: (anchor: Anchor) => void;
+  onHighlight: (anchor: Anchor) => void; onDeleteHighlight: (id: string) => void;
   onThread: (thread: Thread) => void; onMissing: (ids: string[]) => void;
   onSearchCount: (count: number) => void; onScroll: (ratio: number) => void;
   onLink: (href: string) => void; onToast: (message: string) => void;
@@ -26,6 +27,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   const matchesRef = useRef<{ start: number; end: number }[]>([]);
   const [revision, setRevision] = useState(0);
   const [markers, setMarkers] = useState<{ id: string; top: number; resolved: boolean }[]>([]);
+  const [highlightMenu, setHighlightMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const scrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoringRef = useRef(false);
   const propsRef = useRef(props); propsRef.current = props;
@@ -158,7 +160,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   useLayoutEffect(() => {
     const root = rootRef.current, paper = paperRef.current;
     if (!root || !paper) return;
-    const text = plainText(root), normal: Range[] = [], active: Range[] = [], resolved: Range[] = [], bookmarks: Range[] = [];
+    const text = plainText(root), normal: Range[] = [], active: Range[] = [], resolved: Range[] = [], bookmarks: Range[] = [], highlights: Range[] = [];
     const nextMarkers: { id: string; top: number; resolved: boolean }[] = [], missing: string[] = [];
     for (const thread of props.document.state.comments) {
       const location = locateAnchor(text, thread.anchor);
@@ -171,16 +173,21 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
       const location = locateAnchor(text, bookmark.anchor), range = location && rangeForOffsets(root, location.start, location.end);
       if (range) bookmarks.push(range);
     }
+    for (const highlight of props.document.state.highlights || []) {
+      const location = locateAnchor(text, highlight.anchor), range = location && rangeForOffsets(root, location.start, location.end);
+      if (range) highlights.push(range);
+    }
     const pending = props.draft && locateAnchor(text, props.draft), pendingRange = pending && rangeForOffsets(root, pending.start, pending.end);
     if ('highlights' in CSS) {
       CSS.highlights.set('folio-comments', new Highlight(...normal));
       CSS.highlights.set('folio-active', new Highlight(...active, ...(pendingRange ? [pendingRange] : [])));
       CSS.highlights.set('folio-resolved', new Highlight(...resolved));
       CSS.highlights.set('folio-bookmarks', new Highlight(...bookmarks));
+      CSS.highlights.set('folio-highlights', new Highlight(...highlights));
     }
     setMarkers(previous => JSON.stringify(previous) === JSON.stringify(nextMarkers) ? previous : nextMarkers);
     propsRef.current.onMissing(missing);
-  }, [props.document.state.comments, props.document.state.bookmarks, props.activeThread, props.draft, revision, rendered, props.prefs.fontSize, props.prefs.contentWidth, props.prefs.lineHeight, props.prefs.fontFamily]);
+  }, [props.document.state.comments, props.document.state.bookmarks, props.document.state.highlights, props.activeThread, props.draft, revision, rendered, props.prefs.fontSize, props.prefs.contentWidth, props.prefs.lineHeight, props.prefs.fontFamily]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -200,6 +207,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   useEffect(() => {
     function selectionChange() {
       const next = capture();
+      if (next) setHighlightMenu(null);
       propsRef.current.onSelection(next);
     }
     document.addEventListener('selectionchange', selectionChange);
@@ -234,9 +242,12 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     const offset = plainText(before.cloneContents()).length;
     const text = plainText(root);
     const thread = props.document.state.comments.find(t => { const loc = locateAnchor(text, t.anchor); return loc && offset >= loc.start && offset <= loc.end; });
-    if (thread) props.onThread(thread);
+    if (thread) { setHighlightMenu(null); props.onThread(thread); return; }
+    const highlight = (props.document.state.highlights || []).find(h => { const loc = locateAnchor(text, h.anchor); return loc && offset >= loc.start && offset <= loc.end; });
+    setHighlightMenu(highlight ? { id: highlight.id, x: event.clientX, y: event.clientY } : null);
   }
   return <div className="reader-scroller" ref={scrollRef} onScroll={() => {
+    setHighlightMenu(null);
     propsRef.current.onSelection(propsRef.current.compact ? capture() : null);
     const container = scrollRef.current;
     if (!container) return;
@@ -251,7 +262,8 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
       <div className="document-end"><span/><span>读到这里，也是一种抵达。</span><span/></div>
       {markers.map((marker, index) => <button key={marker.id} className={`annotation-marker ${marker.id === props.activeThread ? 'active' : ''} ${marker.resolved ? 'resolved' : ''}`} style={{ top: marker.top, transform: `translateX(${markers.slice(0, index).filter(x => Math.abs(x.top - marker.top) < 25).length * 21}px)` }} aria-label="查看这段文字的评论" onClick={() => { const thread = props.document.state.comments.find(t => t.id === marker.id); if (thread) props.onThread(thread); }}><MessageSquare size={13}/></button>)}
     </div>
-    {props.selection && <div className="selection-toolbar" style={{ left: Math.min(window.innerWidth - 170, Math.max(120, props.selection.x)), top: Math.max(70, props.selection.y - 48) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><button onClick={() => props.onComment(props.selection!.anchor)} title="添加旁注 ⌘⇧M"><MessageSquarePlus size={15}/><span>评论</span></button><span className="selection-divider"/>{isCloud && props.onAsk && <button onClick={() => props.onAsk?.(props.selection!.anchor)} title="对选中文字提问" aria-label="AI 提问"><Sparkles size={15}/><span>提问</span></button>}<button onClick={() => props.onBookmark(props.selection!.anchor)} title="添加书签"><BookmarkPlus size={15}/></button><button onClick={() => void folio.copy(props.selection!.anchor.quote).then(() => props.onToast('选中文字已复制'))} title="复制选中文字"><Copy size={14}/></button></div>}
+    {props.selection && <div className="selection-toolbar" style={{ left: Math.min(window.innerWidth - 170, Math.max(120, props.selection.x)), top: Math.max(70, props.selection.y - 48) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><button onClick={() => props.onComment(props.selection!.anchor)} title="添加旁注 ⌘⇧M"><MessageSquarePlus size={15}/><span>评论</span></button><button onClick={() => props.onHighlight(props.selection!.anchor)} title="高亮选中内容" aria-label="高亮选中内容"><Highlighter size={15}/><span>高亮</span></button><span className="selection-divider"/>{isCloud && props.onAsk && <button onClick={() => props.onAsk?.(props.selection!.anchor)} title="对选中文字提问" aria-label="AI 提问"><Sparkles size={15}/><span>提问</span></button>}<button onClick={() => props.onBookmark(props.selection!.anchor)} title="添加书签"><BookmarkPlus size={15}/></button><button onClick={() => void folio.copy(props.selection!.anchor.quote).then(() => props.onToast('选中文字已复制'))} title="复制选中文字"><Copy size={14}/></button></div>}
+    {highlightMenu && <div className="selection-toolbar highlight-toolbar" role="toolbar" aria-label="高亮操作" style={{ left: Math.min(window.innerWidth - 150, Math.max(110, highlightMenu.x)), top: Math.max(70, highlightMenu.y - 44) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><span>已高亮</span><button onClick={() => { props.onDeleteHighlight(highlightMenu.id); setHighlightMenu(null); }} title="取消这处高亮"><Highlighter size={14}/><span>取消高亮</span></button></div>}
   </div>;
 });
 export default Reader;

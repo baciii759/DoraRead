@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOutlineUsesRealRootHeadingsAndByteOffsets(t *testing.T) {
@@ -63,7 +64,6 @@ func TestSupplementInsertionsPreserveAnswersAndNumbering(t *testing.T) {
 func TestSupplementRejectsEscapingOrIncompleteMarkdown(t *testing.T) {
 	source := []byte("# Title\n\n## Question\n\nAnswer.")
 	for _, plan := range []SupplementPlan{
-		{Action: "existing", TargetID: "h1", Markdown: "## Replaced"},
 		{Action: "existing", TargetID: "h1", Markdown: "```go\nunclosed"},
 		{Action: "existing", TargetID: "h1", Markdown: "$$\nx"},
 		{Action: "existing", TargetID: "h1", Markdown: "<script>alert(1)</script>"},
@@ -77,6 +77,93 @@ func TestSupplementRejectsEscapingOrIncompleteMarkdown(t *testing.T) {
 	}
 	if err := validateFragment("```html\n<div>example</div>\n```\n\n$$x$$", 3); err != nil {
 		t.Fatal(err)
+	}
+	preview, err := integrateSupplement(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h1"}, SupplementPlan{Action: "existing", TargetID: "h1", Markdown: "## 同名标题\n\n补充正文。", Summary: "自动降级"})
+	if err != nil || !strings.Contains(preview["fragment"].(string), "### 同名标题") {
+		t.Fatal(err, preview)
+	}
+}
+
+func TestNormalizeFragmentHeadingsDemotesAncestorHeadings(t *testing.T) {
+	input := "# 顶层\n\n正文\n\n## 二级\n\n- 列表\n\n```md\n## 代码内标题\n```\n\nSetext\n---\n"
+	output := normalizeFragmentHeadings(input, 2)
+	for _, want := range []string{"### 顶层", "#### 二级", "#### Setext", "## 代码内标题"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("missing %q in %q", want, output)
+		}
+	}
+	if strings.Contains(output, "\n---\n\n") {
+		t.Fatalf("setext underline was not removed: %q", output)
+	}
+}
+
+func TestDecodeSupplementPlanEnforcesFieldContract(t *testing.T) {
+	valid := `{"action":"new","targetId":"root","title":"新问题","markdown":"正文","summary":"新主题"}`
+	if plan, issues := decodeSupplementPlan([]byte(valid)); len(issues) != 0 || plan.Title != "新问题" {
+		t.Fatalf("valid plan rejected: %+v %+v", plan, issues)
+	}
+	cases := []struct {
+		name, value, field string
+	}{
+		{"array", `[]`, "json"},
+		{"unknown field", `{"action":"new","targetId":"root","title":"t","markdown":"m","summary":"s","extra":1}`, "extra"},
+		{"missing field", `{"action":"new","targetId":"root","title":"t","markdown":"m"}`, "summary"},
+		{"null string", `{"action":"new","targetId":"root","title":"t","markdown":"m","summary":null}`, "summary"},
+		{"wrong type", `{"action":"new","targetId":"root","title":"t","markdown":12,"summary":"s"}`, "markdown"},
+		{"duplicate field", `{"action":"new","targetId":"root","title":"t","markdown":"m","summary":"a","summary":"b"}`, "summary"},
+		{"trailing object", valid + `{"action":"new"}`, "json"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			_, issues := decodeSupplementPlan([]byte(test.value))
+			found := false
+			for _, issue := range issues {
+				if issue.Field == test.field {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing %q issue: %+v", test.field, issues)
+			}
+		})
+	}
+}
+
+func TestValidateSupplementPlanEnforcesContentContract(t *testing.T) {
+	source := []byte("# 文档\n\n## 分类\n\n### 问题\n\n回答。")
+	sections := markdownOutline(source)
+	valid := SupplementPlan{Action: "new", TargetID: "h1", Title: "新问题", Markdown: "### 同级标题\n\n正文。", Summary: "同一分类下的新主题"}
+	if plan, issues := validateSupplementPlan(sections, SupplementInput{Mode: "auto"}, valid); len(issues) != 0 || !strings.Contains(plan.Markdown, "#### 同级标题") {
+		t.Fatalf("valid plan rejected or heading not normalized: %+v %+v", plan, issues)
+	}
+	cases := []struct {
+		name  string
+		input SupplementInput
+		plan  SupplementPlan
+		field string
+	}{
+		{"fixed mode target mismatch", SupplementInput{Mode: "new", TargetID: "h1"}, SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "正文。", Summary: "理由"}, "targetId"},
+		{"existing title", SupplementInput{Mode: "existing", TargetID: "h1"}, SupplementPlan{Action: "existing", TargetID: "h1", Title: "不应出现", Markdown: "正文。", Summary: "理由"}, "title"},
+		{"missing target", SupplementInput{Mode: "auto"}, SupplementPlan{Action: "new", TargetID: "h99", Title: "新问题", Markdown: "正文。", Summary: "理由"}, "targetId"},
+		{"multiline title", SupplementInput{Mode: "auto"}, SupplementPlan{Action: "new", TargetID: "root", Title: "标题\n第二行", Markdown: "正文。", Summary: "理由"}, "title"},
+		{"markdown heading title", SupplementInput{Mode: "auto"}, SupplementPlan{Action: "new", TargetID: "root", Title: "## 新问题", Markdown: "正文。", Summary: "理由"}, "title"},
+		{"raw html", SupplementInput{Mode: "auto"}, SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "<script>x</script>", Summary: "理由"}, "markdown"},
+		{"unclosed fence", SupplementInput{Mode: "auto"}, SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "```go\nx", Summary: "理由"}, "markdown"},
+		{"empty summary", SupplementInput{Mode: "auto"}, SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "正文。", Summary: " "}, "summary"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			_, issues := validateSupplementPlan(sections, test.input, test.plan)
+			found := false
+			for _, issue := range issues {
+				if issue.Field == test.field {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing %q issue: %+v", test.field, issues)
+			}
+		})
 	}
 }
 
@@ -198,7 +285,7 @@ func TestSupplementRequiresCompletedStreamAndChecksCurrentVersion(t *testing.T) 
 			input["answer"] = "A completed answer."
 			input["mode"] = "auto"
 			w := call(t, s, "POST", "/api/ai/supplement", input, true)
-			expected := map[string]int{"success": 200, "partial": 502, "error": 502, "conflict": 409, "malformed": 422}[scenario]
+			expected := map[string]int{"success": 200, "partial": 422, "error": 422, "conflict": 409, "malformed": 422}[scenario]
 			if w.Code != expected || strings.Contains(w.Body.String(), "private upstream text") {
 				t.Fatal(w.Code, w.Body.String())
 			}
@@ -219,5 +306,146 @@ func TestSupplementRequiresCompletedStreamAndChecksCurrentVersion(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestSupplementAutomaticallyRepairsInvalidModelOutput(t *testing.T) {
+	calls := 0
+	var prompts, instructions []string
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		prompts = append(prompts, body["prompt"].(string))
+		instructions = append(instructions, body["instructions"].(string))
+		plan := SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "新答案。", Summary: ""}
+		if calls == 2 {
+			plan.Summary = "补充会话中的新主题"
+		}
+		encoded, _ := json.Marshal(plan)
+		delta, _ := json.Marshal(Object{"text": string(encoded)})
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)
+	})
+	input["answer"] = "A completed answer."
+	input["mode"] = "auto"
+	result := call(t, s, "POST", "/api/ai/supplement", input, true)
+	if result.Code != 200 {
+		t.Fatal(result.Code, result.Body.String())
+	}
+	if calls != 2 || len(prompts) != 2 || !strings.Contains(prompts[1], "上一轮输出未通过字段与内容校验") || !strings.Contains(prompts[1], "summary") {
+		t.Fatalf("invalid output was not returned for correction: calls=%d prompts=%+v", calls, prompts)
+	}
+	if !strings.Contains(instructions[1], "字段与内容规范") {
+		t.Fatal("validation rules were not sent to the model")
+	}
+}
+
+func TestSupplementStopsAfterThreeInvalidModelOutputs(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			calls := 0
+			s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "正文。", Summary: ""})
+				delta, _ := json.Marshal(Object{"text": string(plan)})
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)
+			})
+			input["answer"] = "A completed answer."
+			input["mode"] = "auto"
+			input["stream"] = stream
+			result := call(t, s, "POST", "/api/ai/supplement", input, true)
+			if calls != maxSupplementAttempts {
+				t.Fatalf("expected %d attempts, got %d", maxSupplementAttempts, calls)
+			}
+			if stream {
+				if result.Code != 200 || !strings.Contains(result.Body.String(), "event: error") || strings.Contains(result.Body.String(), "summary") {
+					t.Fatal(result.Code, result.Body.String())
+				}
+			} else if result.Code != 422 || !strings.Contains(result.Body.String(), "未通过字段与内容校验") {
+				t.Fatal(result.Code, result.Body.String())
+			}
+		})
+	}
+}
+
+func TestSupplementStreamsProgressAndUsesStoredSessionHistory(t *testing.T) {
+	var prompts []string
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		prompt, _ := body["prompt"].(string)
+		prompts = append(prompts, prompt)
+		plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "会话总结", Markdown: "整合后的补充。", Summary: "覆盖整个会话"})
+		delta, _ := json.Marshal(Object{"text": string(plan)})
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: reasoning\ndata: {\"text\":\"先梳理会话主题\"}\n\n")
+		_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\n", delta)
+		_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+	})
+	if err := s.persist(); err != nil {
+		t.Fatal(err)
+	}
+
+	created := call(t, s, "POST", "/api/ai/sessions", Object{"path": input["path"]}, true)
+	if created.Code != 200 {
+		t.Fatal(created.Code, created.Body.String())
+	}
+	var session ChatSession
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	for index, turn := range []struct{ question, answer string }{
+		{"第一轮问题", "第一轮回答"},
+		{"第二轮问题", "第二轮回答"},
+	} {
+		value := Object{
+			"id": fmt.Sprintf("00000000-0000-4000-8000-%012d", index+1),
+			"context": Object{
+				"path": input["path"], "version": input["version"], "title": "note.md",
+				"anchor": Object{"quote": "Selected passage.", "prefix": "", "suffix": "", "start": 0},
+				"scope":  "document",
+			},
+			"question": turn.question, "answer": turn.answer, "model": "test-model",
+			"skillIds": []string{}, "status": "done", "createdAt": time.Now().UnixMilli() + int64(index),
+			"sessionId": session.ID,
+		}
+		saved := call(t, s, "POST", "/api/ai/conversations", Object{"path": input["path"], "turn": value}, true)
+		if saved.Code != 200 {
+			t.Fatal(saved.Code, saved.Body.String())
+		}
+	}
+
+	request := Object{"answer": "本轮回答", "mode": "auto", "sessionId": session.ID, "stream": true}
+	for key, value := range input {
+		request[key] = value
+	}
+	result := call(t, s, "POST", "/api/ai/supplement", request, true)
+	body := result.Body.String()
+	if result.Code != 200 || !strings.Contains(body, "event: stage") || !strings.Contains(body, "event: reasoning") || !strings.Contains(body, "event: progress") || !strings.Contains(body, "event: done") {
+		t.Fatal(result.Code, body)
+	}
+	if !strings.Contains(prompts[0], "第一轮问题") || !strings.Contains(prompts[0], "第二轮问题") || !strings.Contains(prompts[0], "本轮回答") {
+		t.Fatal("stored session history was not sent to the model")
+	}
+
+	single := clone(request)
+	single["conversationScope"] = "turn"
+	single["question"] = "只总结这一轮"
+	single["answer"] = "这一轮的回答"
+	single["history"] = []any{Object{"question": "不应发送的客户端历史", "answer": "不应发送的客户端历史回答"}}
+	result = call(t, s, "POST", "/api/ai/supplement", single, true)
+	if result.Code != 200 {
+		t.Fatal(result.Code, result.Body.String())
+	}
+	singlePrompt := prompts[len(prompts)-1]
+	for _, unexpected := range []string{"第一轮问题", "第二轮问题", "本轮回答", "不应发送的客户端历史"} {
+		if strings.Contains(singlePrompt, unexpected) {
+			t.Fatalf("single-turn scope leaked %q into prompt", unexpected)
+		}
+	}
+	if !strings.Contains(singlePrompt, "只总结这一轮") || !strings.Contains(singlePrompt, "这一轮的回答") || !strings.Contains(singlePrompt, `"conversationScope":"turn"`) {
+		t.Fatal("single-turn scope did not send the focused turn")
 	}
 }

@@ -4,6 +4,7 @@ import { Modal, StyledSelect } from './UI';
 import SkillsPanel from './Skills';
 import AISupplement from './AISupplement';
 import ChatMedia from './ChatMedia';
+import ReasoningPanel from './ReasoningPanel';
 import { maxChatFileBytes, uploadChatFile } from '../cloud/chat-media';
 import { folio } from '../platform';
 import { request } from '../cloud/bridge';
@@ -11,7 +12,7 @@ import { streamAnswer, type AIContext, type AIResult, type AISkill, type AITurn,
 import { renderMarkdown } from '../lib/markdown';
 
 type Status = 'idle' | 'generating' | 'done' | 'stopped' | 'error';
-interface Draft { question: string; answer: string; asked: string; model: string; answerModel: string; history: AITurn[]; status: Status; scope: 'selection' | 'document'; skillIds?: string[]; attachments?: ChatAttachment[]; answeredAttachments?: ChatAttachment[] }
+interface Draft { question: string; answer: string; reasoning: string; asked: string; model: string; reasoningEffort: string; answerModel: string; history: AITurn[]; status: Status; scope: 'selection' | 'document'; skillIds?: string[]; attachments?: ChatAttachment[]; answeredAttachments?: ChatAttachment[] }
 interface Props {
   context: AIContext; readonly: boolean; dirty: boolean; onClose: () => void;
   onComment: (result: AIResult) => Promise<void>; onAppend: (result: AIResult) => Promise<void>;
@@ -21,11 +22,11 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
   const baseDraftKey = `${context.path}:${context.scope || 'selection'}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`;
   const draftKey = context.sessionId ? baseDraftKey + ':' + context.sessionId + (context.commentCitation ? ':'+context.commentCitation.threadId+':'+(context.commentCitation.messageId||'thread') : '') : baseDraftKey;
   const [draft, setDraft] = useState<Draft>(() => {
-    const empty: Draft = { question: context.initialQuestion || '', answer: '', asked: '', model: context.initialModel || '', skillIds: context.initialSkillIds, answerModel: '', history: context.initialHistory || [], attachments: context.initialAttachments || [], status: 'idle', scope: context.scope || 'selection' };
+    const empty: Draft = { question: context.initialQuestion || '', answer: '', reasoning: '', asked: '', model: context.initialModel || '', reasoningEffort: context.initialReasoningEffort || '', skillIds: context.initialSkillIds, answerModel: '', history: context.initialHistory || [], attachments: context.initialAttachments || [], status: 'idle', scope: context.scope || 'selection' };
     try {
       const drafts = JSON.parse(localStorage.getItem('folio-ai-drafts') || '{}');
       const value = drafts[draftKey] || ((!context.sessionId || context.isDefaultSession) ? drafts[baseDraftKey] || (context.scope !== 'document' ? drafts[`${context.path}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`] : undefined) : undefined);
-      return value ? { ...empty, ...value, question: context.initialQuestion || value.question, model: context.initialModel || value.model, skillIds: context.initialSkillIds || value.skillIds, attachments: context.initialAttachments?.length ? context.initialAttachments : value.attachments || [], history: context.initialHistory?.length ? context.initialHistory : value.history || [], status: value.status === 'generating' ? 'stopped' : value.status } : empty;
+      return value ? { ...empty, ...value, question: context.initialQuestion || value.question, model: context.initialModel || value.model, reasoningEffort: context.initialReasoningEffort || value.reasoningEffort || '', skillIds: context.initialSkillIds || value.skillIds, attachments: context.initialAttachments?.length ? context.initialAttachments : value.attachments || [], history: context.initialHistory?.length ? context.initialHistory : value.history || [], status: value.status === 'generating' ? 'stopped' : value.status } : empty;
     } catch { return empty; }
   });
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -43,10 +44,20 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
   const [copied, setCopied] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const answerRef = useRef(draft.answer);
+  const reasoningRef = useRef(draft.reasoning || '');
   const aliveRef = useRef(true);
   const generating = draft.status === 'generating';
   const blocked = generating || saving || organizing || uploading;
   const answerHTML = useMemo(() => renderMarkdown(draft.answer, '').html, [draft.answer]);
+  const selectedDetail = catalog?.model_details?.[draft.model];
+  const reasoningOptions = selectedDetail?.reasoning_effort ?? [];
+  const reasoningKey = reasoningOptions.join(',');
+  const modelOptionLabel = (id: string) => {
+    const detail = catalog?.model_details?.[id];
+    const name = detail?.label || id;
+    const badges = [detail?.multimodal ? '多模态' : '', detail?.context_label || ''].filter(Boolean);
+    return badges.length ? `${name} · ${badges.join(' · ')}` : name;
+  };
   function loadModels() {
     setLoading(true); setError('');
     void request<ModelCatalog>('/api/ai/models').then(value => {
@@ -72,6 +83,9 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
       localStorage.setItem('folio-ai-drafts', JSON.stringify(Object.fromEntries(Object.entries(drafts).slice(-5))));
     } catch { /* The visible answer remains available to copy or save. */ }
   }, [draft, draftKey]);
+  useEffect(() => {
+    if (draft.reasoningEffort && !reasoningOptions.includes(draft.reasoningEffort)) setDraft(previous => ({ ...previous, reasoningEffort: '' }));
+  }, [draft.model, reasoningKey, draft.reasoningEffort]);
   async function addFiles(files: File[]) {
     if(blocked || !context.sessionId || !files.length) return;
     if((draft.attachments?.length||0)+files.length>8){setError('每次最多发送 8 个附件');return;}
@@ -90,16 +104,21 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
     const history = [...draft.history];
     if(draft.answer&&draft.asked&&!history.some(turn=>turn.question===draft.asked&&turn.answer===draft.answer)) history.push({question:draft.asked,answer:draft.answer,attachmentIds:draft.answeredAttachments?.map(file=>file.id)});
     while(history.length>4||history.length&&new TextEncoder().encode(JSON.stringify(history)).length>55000)history.shift();
-    const active = new AbortController(); controller.current = active; answerRef.current = '';
+    const active = new AbortController(); controller.current = active; answerRef.current = ''; reasoningRef.current = '';
     const cleanContext:AIContext={path:context.path,version:context.version,title:context.title,anchor:context.anchor,scope:draft.scope,commentCitation:context.commentCitation};
-    const turn:ChatTurn={id:crypto.randomUUID(),sessionId:context.sessionId,context:cleanContext,question,answer:'',model:draft.model,skillIds:draft.skillIds||[],attachments:files,createdAt:Date.now(),status:'generating'};
+    const turn:ChatTurn={id:crypto.randomUUID(),sessionId:context.sessionId,context:cleanContext,question,answer:'',reasoning:'',model:draft.model,skillIds:draft.skillIds||[],attachments:files,createdAt:Date.now(),status:'generating'};
     setError(''); setCopied(false); setSupplementing(false);
-    setDraft(previous => ({ ...previous, answer: '', asked: question, answerModel: draft.model, history, attachments:[],answeredAttachments:files,status: 'generating' }));
+    setDraft(previous => ({ ...previous, answer: '', reasoning: '', asked: question, answerModel: draft.model, history, attachments:[],answeredAttachments:files,status: 'generating' }));
     try {
-      await streamAnswer({ ...context, scope: draft.scope }, question, draft.model, history, active.signal, text => {
+      await streamAnswer({ ...context, scope: draft.scope }, question, draft.model, draft.reasoningEffort, history, active.signal, text => {
         if (controller.current !== active) return;
         answerRef.current += text;turn.answer=answerRef.current;
         if (aliveRef.current) setDraft(previous => ({ ...previous, answer: answerRef.current }));
+      }, text => {
+        if (controller.current !== active) return;
+        reasoningRef.current = (reasoningRef.current + text).slice(-40000);
+        turn.reasoning = reasoningRef.current;
+        if (aliveRef.current) setDraft(previous => ({ ...previous, reasoning: reasoningRef.current }));
       }, draft.skillIds || [],files.map(file=>file.id));
       turn.status='done';
       if (aliveRef.current && controller.current === active) setDraft(previous => ({ ...previous, status: 'done' }));
@@ -121,19 +140,18 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
       <div className="ai-context"><span><Sparkles size={14}/>{context.scope === 'document' ? '当前文档' : '选中的文字'}</span><blockquote>{context.commentCitation ? `旁注 · ${context.commentCitation.author}\n${context.commentCitation.text}` : context.scope === 'document' ? context.title : context.anchor.quote}</blockquote></div>
       <form className="ai-question-form" onSubmit={event => { event.preventDefault(); void ask(); }}>
         <label htmlFor="ai-question">你的问题</label>
-        <textarea id="ai-question" aria-label="向 AI 提问" value={draft.question} disabled={blocked} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={draft.scope === 'document' ? '结合全文，提出问题或找出值得补充的知识点…' : '解释一下这段话，或补充一个具体的例子…'} onChange={event => setDraft(previous => ({ ...previous, question: event.target.value }))} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
+        <textarea id="ai-question" aria-label="向 AI 提问" value={draft.question} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={draft.scope === 'document' ? '结合全文，提出问题或找出值得补充的知识点…' : '解释一下这段话，或补充一个具体的例子…'} onChange={event => setDraft(previous => ({ ...previous, question: event.target.value }))} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
         <ChatMedia files={draft.attachments||[]} onAdd={context.sessionId ? files=>void addFiles(files) : undefined} onRemove={id=>setDraft(old=>({...old,attachments:old.attachments?.filter(file=>file.id!==id)}))} disabled={blocked} uploading={uploading} onError={setError}/>
       <div className="ai-suggestions">{(draft.scope === 'document' ? ['梳理全文的关键观点', '还有哪些值得补充的问题', '检查相关解释是否完整'] : ['通俗解释这段话', '举一个具体的例子', '补充相关细节与注意事项']).map(question => <button type="button" key={question} disabled={blocked} onClick={() => setDraft(previous => ({ ...previous, question }))}>{question}</button>)}</div>
         <div className="ai-skill-picker"><div><span>使用 Skill <small>{draft.skillIds?.length || 0} / 8</small></span><button type="button" disabled={blocked} onClick={() => setManaging(true)}><Settings2 size={13}/>管理 Skill</button></div><div className="ai-skill-chips">{skills.map(skill => <label key={skill.id} title={skill.name}><input type="checkbox" checked={draft.skillIds?.includes(skill.id) || false} disabled={blocked || skillsLoading || (draft.skillIds?.length || 0) >= 8 && !draft.skillIds?.includes(skill.id)} onChange={event => { const checked = event.target.checked; setDraft(previous => ({ ...previous, skillIds: checked ? [...previous.skillIds || [], skill.id] : previous.skillIds?.filter(id => id !== skill.id) })); }}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">{skillsLoading ? '读取 Skill 中…' : '可在管理中添加回答规则'}</span>}</div>{skillError && <p className="ai-error" role="alert">{skillError}<button type="button" onClick={loadSkills}>重新读取</button></p>}</div>
-        <div className="ai-compose-actions"><div className="ai-compose-fields"><label className="ai-model"><span>回答模型</span><StyledSelect aria-label="回答模型" disabled={blocked || loading || !catalog?.available} value={draft.model} onChange={event => setDraft(previous => ({ ...previous, model: event.target.value }))}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(model => <option key={model} value={model}>{model}</option>)}</StyledSelect></label><label className="ai-scope"><span>参考范围</span><StyledSelect aria-label="参考范围" value={draft.scope} disabled={blocked || context.scope === 'document'} onChange={event => setDraft(previous => ({ ...previous, scope: event.target.value as Draft['scope'] }))}>{context.scope !== 'document' && <option value="selection">选区上下文</option>}<option value="document">文档全文</option></StyledSelect></label></div>{generating ? <button key="stop" type="button" className="subtle-button" onClick={event => { event.preventDefault(); controller.current?.abort(); setDraft(previous => ({ ...previous, status: 'stopped' })); }}><Square size={13}/>停止生成</button> : <button key="ask" type="submit" className="primary-button" disabled={(!draft.question.trim() && !draft.attachments?.length) || !catalog?.available || loading || skillsLoading || blocked}><Send size={14}/>{draft.answer ? '继续提问' : '发送问题'}</button>}</div>
+        <div className="ai-compose-actions"><div className="ai-compose-fields"><label className="ai-model"><span>回答模型</span><StyledSelect aria-label="回答模型" disabled={blocked || loading || !catalog?.available} value={draft.model} onChange={event => setDraft(previous => ({ ...previous, model: event.target.value, reasoningEffort: '' }))}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(id => <option key={id} value={id}>{modelOptionLabel(id)}</option>)}</StyledSelect>{selectedDetail && <small className="ai-model-meta">{[selectedDetail.multimodal ? '🖼️ 多模态' : '', selectedDetail.context_label || ''].filter(Boolean).join(' · ') || '—'}</small>}</label>{reasoningOptions.length > 0 && <label className="ai-reasoning"><span>推理强度</span><StyledSelect aria-label="推理强度" disabled={blocked || loading} value={draft.reasoningEffort} onChange={event => setDraft(previous => ({ ...previous, reasoningEffort: event.target.value }))}><option value="">默认</option>{reasoningOptions.map(effort => <option key={effort} value={effort}>{effort}</option>)}</StyledSelect></label>}<label className="ai-scope"><span>参考范围</span><StyledSelect aria-label="参考范围" value={draft.scope} disabled={blocked || context.scope === 'document'} onChange={event => setDraft(previous => ({ ...previous, scope: event.target.value as Draft['scope'] }))}>{context.scope !== 'document' && <option value="selection">选区上下文</option>}<option value="document">文档全文</option></StyledSelect></label></div>{generating ? <button key="stop" type="button" className="subtle-button" onClick={event => { event.preventDefault(); controller.current?.abort(); setDraft(previous => ({ ...previous, status: 'stopped' })); }}><Square size={13}/>停止生成</button> : <button key="ask" type="submit" className="primary-button" disabled={(!draft.question.trim() && !draft.attachments?.length) || !catalog?.available || loading || skillsLoading || blocked}><Send size={14}/>{draft.answer ? '继续提问' : '发送问题'}</button>}</div>
       </form>
       {error && <div className="ai-error" role="alert"><span>{error}</span>{!blocked && <button onClick={() => { if (!catalog?.available) loadModels(); else void ask(); }}><RefreshCw size={13}/>重试</button>}</div>}
       {!!draft.answeredAttachments?.length && <ChatMedia files={draft.answeredAttachments} onError={setError}/>}
       {draft.history.length > 0 && <details className="ai-history"><summary>之前的问答（{draft.history.length}）</summary>{draft.history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p></div>)}</details>}
-      {(draft.answer || generating) && <section className="ai-answer"><div className="ai-answer-heading"><span><Sparkles size={15}/>AI 回答</span><span role="status">{generating ? <><Loader2 size={13} className="spin"/>正在生成…</> : draft.status === 'done' ? '回答完成' : '回答未完成'}</span></div><article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: answerHTML }}/></section>}
+      {(draft.answer || draft.reasoning || generating) && <section className="ai-answer"><div className="ai-answer-heading"><span><Sparkles size={15}/>AI 回答</span><span role="status">{generating ? <><Loader2 size={13} className="spin"/>正在生成…</> : draft.status === 'done' ? '回答完成' : '回答未完成'}</span></div><ReasoningPanel text={draft.reasoning} streaming={generating}/><article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: answerHTML }}/></section>}
       {draft.answer && <div className="ai-result-actions"><button className="subtle-button" disabled={blocked} onClick={() => { void folio.copy(draft.answer).then(() => setCopied(true)).catch(error => setError((error as Error).message)); }}>{copied ? <Check size={14}/> : <Copy size={14}/>} {copied ? '已复制' : '复制回答'}</button><button className="subtle-button" disabled={blocked || readonly} onClick={() => { void onAppend(result()).catch(error => setError((error as Error).message)); }}><FilePlus2 size={14}/>加入源文草稿</button><button className="subtle-button" disabled={blocked || readonly || draft.status !== 'done'} aria-expanded={supplementing} onClick={() => setSupplementing(value => !value)}><Sparkles size={14}/>补充到文档</button><button className="primary-button" disabled={blocked} onClick={() => { setSaving(true); void onComment(result()).catch(error => setError((error as Error).message)).finally(() => { if (aliveRef.current) setSaving(false); }); }}>{saving ? <Loader2 size={14} className="spin"/> : <MessageSquarePlus size={14}/>}保存为旁注</button></div>}
-      {supplementing && draft.status === 'done' && <AISupplement context={context} result={result()} skillIds={draft.skillIds || []} model={draft.model} dirty={dirty} onApply={onApply} onBusy={setOrganizing}/>}
-      <p className="ai-note">发送后，问题、{draft.scope === 'document' ? '文档全文' : '选区上下文'}、旁注引用、附件和所选 Skill 将交给 OpenAI。回答可保存为旁注，也可整理为文档补充。</p>
+      {supplementing && draft.status === 'done' && <AISupplement context={context} result={result()} skillIds={draft.skillIds || []} model={draft.answerModel || draft.model} history={[...draft.history.map(turn => ({ question: turn.question, answer: turn.answer })), { question: draft.asked, answer: draft.answer }]} dirty={dirty} onApply={onApply} onBusy={setOrganizing}/>}
     </>}
   </Modal>;
 }

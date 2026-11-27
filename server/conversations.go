@@ -29,6 +29,7 @@ type ChatTurn struct {
 	Context     ChatContext      `json:"context"`
 	Question    string           `json:"question"`
 	Answer      string           `json:"answer"`
+	Reasoning   string           `json:"reasoning,omitempty"`
 	Model       string           `json:"model"`
 	SkillIDs    []string         `json:"skillIds"`
 	Status      string           `json:"status"`
@@ -201,7 +202,7 @@ func (s *Server) conversationsAPI(w http.ResponseWriter, r *http.Request) (any, 
 		Path string   `json:"path"`
 		Turn ChatTurn `json:"turn"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10))
 	if err := decoder.Decode(&input); err != nil {
 		return nil, fail(400, "对话内容无效或过长")
 	}
@@ -220,7 +221,7 @@ func (s *Server) conversationsAPI(w http.ResponseWriter, r *http.Request) (any, 
 	if turn.Status != "done" && turn.Status != "stopped" && turn.Status != "error" || turn.Context.Scope != "selection" && turn.Context.Scope != "document" {
 		return nil, fail(400, "只能同步已完成或已停止的对话")
 	}
-	if strings.TrimSpace(turn.Question) == "" || len(turn.Question) > 12000 || len(turn.Answer) > 128000 || len(turn.Model) > 100 || len(turn.SkillIDs) > 8 || len(turn.Context.Anchor.Quote) > 24000 || len(turn.Context.Anchor.Prefix) > 2000 || len(turn.Context.Anchor.Suffix) > 2000 || turn.Context.Anchor.Start < 0 {
+	if strings.TrimSpace(turn.Question) == "" || len(turn.Question) > 12000 || len(turn.Answer) > 128000 || len(turn.Reasoning) > 160000 || len(turn.Model) > 100 || len(turn.SkillIDs) > 8 || len(turn.Context.Anchor.Quote) > 24000 || len(turn.Context.Anchor.Prefix) > 2000 || len(turn.Context.Anchor.Suffix) > 2000 || turn.Context.Anchor.Start < 0 {
 		return nil, fail(413, "对话内容过长，请复制保存回答后缩小提问范围")
 	}
 	for _, id := range turn.SkillIDs {
