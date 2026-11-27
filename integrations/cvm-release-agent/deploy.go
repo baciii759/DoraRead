@@ -88,7 +88,7 @@ func (o SystemOperations) Stop(ctx context.Context) error {
 	return systemctl(ctx, "stop", "folio", "folio-openai")
 }
 func (o SystemOperations) Start(ctx context.Context) error {
-	return systemctl(ctx, "start", "folio-openai", "folio")
+	return systemctl(ctx, "restart", "folio-openai", "folio")
 }
 func (o SystemOperations) Backup(ctx context.Context, file string) error {
 	temp := file + ".tmp"
