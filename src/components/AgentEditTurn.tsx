@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronDown, Loader2, Sparkles, Undo2 } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Loader2, Sparkles, Undo2 } from 'lucide-react';
 import type { DocumentEditPreview } from '../cloud/ai';
 
 export interface AgentEditState {
@@ -15,6 +15,15 @@ interface Props {
   active: boolean;
   onApply: () => Promise<void>;
   onDiscard: () => void;
+}
+
+function completedStep(text: string) {
+  return text
+    .replace(/正在生成修改补丁/g, '已生成修改补丁')
+    .replace(/正在接收修改补丁/g, '已接收修改补丁')
+    .replace(/正在应用并计算差异/g, '已应用并计算差异')
+    .replace(/正在连接模型/g, '已连接模型')
+    .replace(/正在读取/g, '已读取');
 }
 
 export default function AgentEditTurn({ state, active, onApply, onDiscard }: Props) {
@@ -48,12 +57,26 @@ export default function AgentEditTurn({ state, active, onApply, onDiscard }: Pro
       <small>{statusText}{preview && state.status === 'done' ? ` · ${preview.edits} 处 · +${preview.stats.added} −${preview.stats.removed}` : ''}</small>
     </div>
     {state.steps.length > 0 && state.status === 'generating' && <div className="agent-edit-steps" role="log" aria-live="polite">
-      {state.steps.map((text, index) => <p key={`${index}-${text}`}><span>{index + 1}</span>{text}</p>)}
+      {state.steps.map((text, index) => {
+        const current = index === state.steps.length - 1;
+        return <p className={current ? 'agent-edit-step-current' : 'agent-edit-step-complete'} aria-current={current ? 'step' : undefined} key={`${index}-${text}`}>
+          <span>{current ? <Loader2 size={11} className="spin"/> : <Check size={11}/>}</span>{current ? text : completedStep(text)}
+        </p>;
+      })}
       {state.generated > 0 && <p className="agent-edit-count">已生成 {state.generated.toLocaleString()} 字符补丁</p>}
     </div>}
     {state.status === 'done' && state.steps.length > 0 && <details className="agent-edit-steps-details">
       <summary><ChevronDown size={12}/>查看修改过程</summary>
-      {state.steps.map((text, index) => <p key={`${index}-${text}`}><span>{index + 1}</span>{text}</p>)}
+      {state.steps.map((text, index) => <p className="agent-edit-step-complete" key={`${index}-${text}`}><span><Check size={11}/></span>{completedStep(text)}</p>)}
+    </details>}
+    {(state.status === 'error' || state.status === 'stopped') && state.steps.length > 0 && <details className="agent-edit-steps-details">
+      <summary><ChevronDown size={12}/>查看修改过程</summary>
+      {state.steps.map((text, index) => {
+        const last = index === state.steps.length - 1;
+        return <p className={last ? 'agent-edit-step-failed' : 'agent-edit-step-complete'} key={`${index}-${text}`}>
+          <span>{last ? <AlertCircle size={11}/> : <Check size={11}/>}</span>{last ? text : completedStep(text)}
+        </p>;
+      })}
     </details>}
     {state.error && <p className="chat-error" role="alert">{state.error}</p>}
     {failure && <p className="chat-error" role="alert">{failure}</p>}
