@@ -1,0 +1,90 @@
+name: Build and deploy CVM
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: folio-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-build:
+    name: Verify and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.0
+          cache: npm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.4
+          cache-dependency-path: |
+            server/go.sum
+            integrations/openai-cvm-service/go.sum
+            integrations/cvm-release-agent/go.mod
+      - run: npm ci
+      - run: npm --prefix integrations/openai-stream-service ci
+      - name: Unit and service checks
+        run: |
+          npm test
+          npm --prefix integrations/openai-stream-service test
+          go -C server test -race ./...
+          go -C server vet ./...
+          go -C integrations/openai-cvm-service test -race ./...
+          go -C integrations/openai-cvm-service vet ./...
+          go -C integrations/cvm-release-agent test -race ./...
+          go -C integrations/cvm-release-agent vet ./...
+      - run: npm run build
+      - name: Build immutable Linux release
+        run: node scripts/build-release.mjs
+      - name: Validate packaged release contract
+        env:
+          FOLIO_TEST_ARTIFACT: ${{ github.workspace }}/deploy/release/folio-release.tar.gz
+        run: go -C integrations/cvm-release-agent test -run TestPackagedArtifactContract ./...
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: folio-${{ github.sha }}
+          path: deploy/release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  deploy:
+    name: Deploy CVM
+    needs: verify-build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: folio-${{ github.sha }}
+          path: deploy/release/
+      - name: Authenticate, deploy and verify
+        env:
+          FOLIO_DEPLOY_HOST: ${{ secrets.FOLIO_DEPLOY_HOST }}
+        run: node scripts/deploy-release.mjs

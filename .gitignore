@@ -12,6 +12,8 @@ deploy/folio-server
 deploy/folio-server-local
 deploy/folio-openai
 deploy/folio-proxy-refresh
+deploy/folio-release-agent
+deploy/release/
 deploy/*.tar.gz
 server/data/
 /documents/

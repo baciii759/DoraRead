@@ -10,7 +10,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "tsc -b && vite build",
     "start": "electron .",
-    "test": "node --experimental-strip-types --test tests/core.test.cjs tests/anchors.test.mjs",
+    "test": "node --experimental-strip-types --test tests/core.test.cjs tests/anchors.test.mjs tests/release.test.mjs",
     "test:e2e": "playwright test",
     "package": "npm run build && electron-builder --mac dir --arm64 && node scripts/sign.mjs",
     "icon": "swift scripts/icon.swift",
