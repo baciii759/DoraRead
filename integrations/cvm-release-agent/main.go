@@ -59,6 +59,11 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		respond(w, 429, map[string]string{"error": "release_receiver_busy"})
 		return
 	}
+	// Public headers remain bounded by the server timeout. Only a verified main
+	// workflow gets enough time to upload across a slow inter-region link.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(15 * time.Minute))
+	_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Minute))
 	digest := request.Header.Get("X-Folio-Artifact-SHA256")
 	if !digestPattern.MatchString(digest) {
 		respond(w, 400, map[string]string{"error": "artifact_digest_required"})
@@ -142,7 +147,7 @@ func main() {
 	go func() {
 		defer close(drained)
 		<-shutdown.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		if server.Shutdown(ctx) != nil {
 			_ = server.Close()
