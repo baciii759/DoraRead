@@ -547,6 +547,19 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	trace := s.startAITrace("FolioDocumentEdit", input.Instruction, "")
+	s.serveDocumentEditWithTrace(w, r, input, trace, false, false)
+}
+
+func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Request, input DocumentEditInput, trace *aiTrace, slotHeld, streamStarted bool) {
+	streamReady := streamStarted
+	failEdit := func(err error) {
+		trace.finish("", err)
+		if streamReady {
+			sendAIStreamError(w, err)
+			return
+		}
+		aiError(w, err)
+	}
 	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read editable document", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
@@ -567,22 +580,19 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		documentSpan.End("", err)
 	}
 	if err != nil {
-		trace.finish("", err)
-		aiError(w, err)
+		failEdit(err)
 		return
 	}
 	skillSpan := trace.startSpan(doraeval.SpanRetriever, "load selected skills", strings.Join(input.SkillIDs, ","))
 	skills, err := s.skillInstructions(r.Context(), input.SkillIDs)
 	if err != nil {
 		skillSpan.End("", err)
-		trace.finish("", err)
-		aiError(w, err)
+		failEdit(err)
 		return
 	}
 	skillSpan.End(fmt.Sprintf("%d bytes", len(skills)), nil)
 	if len(source) > maxAIContextBytes {
-		trace.finish("", fail(413, "文档超过 512 KB，暂不能由 AI 修改"))
-		aiError(w, fail(413, "文档超过 512 KB，暂不能由 AI 修改"))
+		failEdit(fail(413, "文档超过 512 KB，暂不能由 AI 修改"))
 		return
 	}
 	draft := string(source)
@@ -590,22 +600,21 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		draft = input.PreviousContent
 	}
 	if len(draft) > maxDocumentEditBytes {
-		trace.finish("", fail(413, "当前修改稿过长，无法继续修改"))
-		aiError(w, fail(413, "当前修改稿过长，无法继续修改"))
+		failEdit(fail(413, "当前修改稿过长，无法继续修改"))
 		return
 	}
 	if err := s.checkAIModel(r.Context(), input.Model, ""); err != nil {
-		trace.finish("", err)
-		aiError(w, err)
+		failEdit(err)
 		return
 	}
-	select {
-	case s.ai.slots <- struct{}{}:
-		defer func() { <-s.ai.slots }()
-	default:
-		trace.finish("", fail(429, "已有生成任务正在运行，请稍后再试"))
-		aiError(w, fail(429, "已有生成任务正在运行，请稍后再试"))
-		return
+	if !slotHeld {
+		select {
+		case s.ai.slots <- struct{}{}:
+			defer func() { <-s.ai.slots }()
+		default:
+			failEdit(fail(429, "已有生成任务正在运行，请稍后再试"))
+			return
+		}
 	}
 
 	history := documentEditHistory(input.History)
@@ -619,20 +628,14 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 	send := func(event string, value any) error {
 		return supplementEvent(w, controller, event, value)
 	}
-	failEdit := func(err error) {
-		trace.finish("", err)
-		if !input.Stream {
-			aiError(w, err)
-			return
-		}
-		_, message := aiErrorDetails(err)
-		_ = send("error", Object{"message": message})
-	}
 	if input.Stream {
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store, no-transform")
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(http.StatusOK)
+		if !streamStarted {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store, no-transform")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.WriteHeader(http.StatusOK)
+		}
+		streamReady = true
 		if err := send("stage", Object{"text": fmt.Sprintf("已读取文档（%d 字节），正在连接模型", len(source))}); err != nil {
 			return
 		}

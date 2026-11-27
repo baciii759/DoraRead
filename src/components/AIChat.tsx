@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Expand, History, Loader2, MessageSquarePlus, Plus, Quote, RefreshCw, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
 import type { Anchor, ReaderDocument } from '../types';
 import { request } from '../cloud/bridge';
-import { streamAnswer, streamDocumentEdit, routeAgentQuestion, type AIContext, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit, type SupplementTurn } from '../cloud/ai';
+import { streamAgentTurn, type AIContext, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
 import { folio } from '../platform';
 import { IconButton, StyledSelect } from './UI';
@@ -125,7 +125,7 @@ function ChatConversation(props: ConversationProps) {
     const badges = [detail?.multimodal ? '多模态' : '', detail?.context_label || ''].filter(Boolean);
     return badges.length ? `${name} · ${badges.join(' · ')}` : name;
   };
-  const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: citation, anchor: (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
+  const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, documentVersion: doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: citation, anchor: (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
 
   useEffect(() => {
     if (reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
@@ -237,6 +237,8 @@ function ChatConversation(props: ConversationProps) {
     const instruction = question.trim() || '请分析附件：'+attachments.map(file=>file.name).join('、');
     const history = conversationHistory(turnsRef.current);
     const activeEdit = props.pendingEdit && props.pendingEdit.path === doc.path ? props.pendingEdit : undefined;
+    const baseInstruction = activeEdit ? activeEdit.instruction : instruction;
+    const feedback = activeEdit ? [...activeEdit.feedback, instruction] : [];
     const active = new AbortController(); controller.current = active;
     let editing = false;
     let turn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments, sessionId: props.session.id, answer: '', reasoning: '', model, skillIds: skillIds || [], status: 'generating', createdAt: Date.now(), synced: false };
@@ -245,41 +247,57 @@ function ChatConversation(props: ConversationProps) {
     stickToBottom.current = true; setQuestion(''); setAttachments([]);
     setTurns(current => [...current, turn]);
     try {
-      const action = await routeAgentQuestion(selected, instruction, model, history, active.signal, attachments.map(file=>file.id), activeEdit ? { instruction: activeEdit.instruction, summary: activeEdit.preview.summary } : null);
-      if (action === 'edit') {
-        if (attachments.length) throw new Error('文档修改暂不支持随消息发送附件，请移除附件后再修改文档');
-        if (doc.readonly) throw new Error('当前文档只读，请创建副本后再修改');
-        if (props.dirty) throw new Error('请先保存源文修改，再让 AI 修改文档');
-        setRoutingTurn('');
-        editing = true;
-        const feedback = activeEdit ? [...activeEdit.feedback, instruction] : [];
-        const baseInstruction = activeEdit ? activeEdit.instruction : instruction;
-        setEditStates(current => ({ ...current, [turnId]: { steps: ['Agent 判断：需要修改文档'], generated: 0, error: '', status: 'generating' } }));
-        const preview = await streamDocumentEdit({
-          path: selected.path,
-          version: doc.version,
-          anchor: selected.anchor,
-          instruction: baseInstruction,
-          history: history as SupplementTurn[],
-          model,
-          skillIds: skillIds || [],
-          previousContent: activeEdit?.preview.content || '',
-          previousSummary: activeEdit?.preview.summary || '',
-          feedback,
-        }, active.signal, event => {
-          if (event.type === 'reasoning') {
-            if (alive.current) setTurns(current => current.map(item => item.id === turnId ? { ...item, reasoning: ((item.reasoning || '') + event.text).slice(-24000) } : item));
+      const result = await streamAgentTurn({
+        context: selected,
+        question: instruction,
+        model,
+        reasoningEffort,
+        history,
+        editorDirty: props.dirty,
+        skillIds: turn.skillIds,
+        attachmentIds: attachments.map(file => file.id),
+        ...(activeEdit ? {
+          pendingEdit: { instruction: activeEdit.instruction, summary: activeEdit.preview.summary },
+          editContext: {
+            previousContent: activeEdit.preview.content,
+            previousSummary: activeEdit.preview.summary,
+            feedback: activeEdit.feedback,
+          },
+        } : {}),
+      }, active.signal, event => {
+        if (event.type === 'route') {
+          setRoutingTurn('');
+          if (event.action === 'edit') {
+            editing = true;
+            setEditStates(current => ({ ...current, [turnId]: { steps: ['Agent 调用 route_question：修改文档'], generated: 0, error: '', status: 'generating' } }));
           }
-          if (!alive.current) return;
-          setEditStates(current => {
-            const state = current[turnId];
-            if (!state) return current;
-            const next = { ...state };
-            if (event.type === 'stage') next.steps = (next.steps[next.steps.length - 1] === event.text ? next.steps : [...next.steps, event.text]).slice(-12);
-            else if (event.type === 'progress') next.generated = event.generated;
-            return { ...current, [turnId]: next };
-          });
+          return;
+        }
+        if (event.type === 'delta') {
+          const currentTurn = { ...turn, answer: turn.answer + event.text };
+          turn = currentTurn;
+          if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
+          return;
+        }
+        if (event.type === 'reasoning') {
+          const currentTurn = { ...turn, reasoning: ((turn.reasoning || '') + event.text).slice(-40000) };
+          turn = currentTurn;
+          if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
+          return;
+        }
+        if (!alive.current) return;
+        setEditStates(current => {
+          const state = current[turnId];
+          if (!state) return current;
+          const next = { ...state };
+          if (event.type === 'stage') next.steps = (next.steps[next.steps.length - 1] === event.text ? next.steps : [...next.steps, event.text]).slice(-12);
+          else if (event.type === 'progress') next.generated = event.generated;
+          return { ...current, [turnId]: next };
         });
+      });
+      if (result.action === 'edit') {
+        const preview = result.preview;
+        if (!preview) throw new Error('Agent 未返回可确认的修改稿');
         if (!alive.current) return;
         if (active.signal.aborted) {
           setEditStates(current => ({ ...current, [turnId]: { ...current[turnId], status: 'stopped' } }));
@@ -290,16 +308,6 @@ function ChatConversation(props: ConversationProps) {
         turn = { ...turn, status: 'done', answer: preview.summary };
         return;
       }
-      setRoutingTurn('');
-      await streamAnswer(selected, instruction, model, reasoningEffort, history, active.signal, delta => {
-        const currentTurn = { ...turn, answer: turn.answer + delta };
-        turn = currentTurn;
-        if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
-      }, text => {
-        const currentTurn = { ...turn, reasoning: ((turn.reasoning || '') + text).slice(-40000) };
-        turn = currentTurn;
-        if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
-      }, turn.skillIds, turn.attachments?.map(file => file.id));
       turn = { ...turn, status: 'done' };
     } catch (caught) {
       const aborted = active.signal.aborted;

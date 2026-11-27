@@ -195,7 +195,7 @@ func collectAIJSONLimited(reader io.Reader, observe supplementObserver, maxOutpu
 				return false, fail(413, "生成内容过长，请缩小本次生成范围")
 			}
 			if observe != nil {
-				if err := observe(supplementProgress{Event: event, Generated: output.Len()}); err != nil {
+				if err := observe(supplementProgress{Event: event, Text: value.Text, Generated: output.Len()}); err != nil {
 					return false, err
 				}
 			}

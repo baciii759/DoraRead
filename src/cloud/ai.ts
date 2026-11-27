@@ -3,7 +3,7 @@ import type { Anchor } from '../types';
 export interface CommentCitation { threadId: string; messageId?: string; author: string; text: string }
 export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string }
 export interface AIReference { anchor: Anchor; scope: 'selection' | 'document'; nonce: number; version: string; commentCitation?: CommentCitation }
-export interface AIContext { path: string; version: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
+export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
 export interface AITurn { question: string; answer: string; attachmentIds?: string[] }
 export interface AIResult { question: string; answer: string; model: string; complete: boolean }
 export interface ModelDetail {
@@ -159,31 +159,96 @@ export async function streamDocumentEdit(input: DocumentEditRequest, signal: Abo
 }
 
 export type AgentRouteAction = 'answer' | 'edit';
+export interface AgentEditContext {
+  previousContent: string; previousSummary: string; feedback: string[];
+}
+export type AgentTurnStreamEvent =
+  | { type: 'route'; action: AgentRouteAction }
+  | { type: 'stage'; text: string }
+  | { type: 'reasoning'; text: string }
+  | { type: 'progress'; generated: number }
+  | { type: 'delta'; text: string };
+export interface AgentTurnRequest {
+  context: AIContext; question: string; model: string; reasoningEffort: string; history: AITurn[];
+  skillIds: string[]; attachmentIds: string[]; pendingEdit?: { instruction: string; summary: string };
+  editContext?: AgentEditContext; editorDirty?: boolean;
+}
+export interface AgentTurnResult {
+  action: AgentRouteAction; preview?: DocumentEditPreview;
+}
 
-export async function routeAgentQuestion(context: AIContext, question: string, model: string, history: AITurn[], signal: AbortSignal, attachmentIds: string[] = [], pendingEdit?: { instruction: string; summary: string } | null): Promise<AgentRouteAction> {
-  const response = await fetch('/api/ai/route', {
+export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSignal, onEvent: (event: AgentTurnStreamEvent) => void): Promise<AgentTurnResult> {
+  const { context } = input;
+  const response = await fetch('/api/ai/agent', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
     body: JSON.stringify({
       path: context.path,
       version: context.version,
+      documentVersion: context.documentVersion,
       anchor: context.anchor,
-      question,
-      model,
-      history,
+      question: input.question,
+      model: input.model,
+      reasoning_effort: input.reasoningEffort || undefined,
+      history: input.history,
+      editorDirty: input.editorDirty || undefined,
       scope: context.scope || 'selection',
-      attachmentIds,
-      ...(pendingEdit ? { pendingEdit } : {}),
+      skillIds: input.skillIds,
+      sessionId: context.sessionId,
+      attachmentIds: input.attachmentIds,
+      commentCitation: context.commentCitation,
+      ...(input.pendingEdit ? { pendingEdit: input.pendingEdit } : {}),
+      ...(input.editContext ? { editContext: input.editContext } : {}),
     }),
   });
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
     const value = await response.json().catch(() => ({}));
-    throw new Error(value.error || ([502, 503, 504].includes(response.status) ? 'Agent 服务正在重启或暂时不可用，请稍后重试' : 'Agent 暂时无法判断下一步操作'));
+    throw new Error(value.error || ([502, 503, 504].includes(response.status) ? 'Agent 服务正在重启或暂时不可用，请稍后重试' : 'Agent 暂时无法完成这次操作'));
   }
-  const value = await response.json().catch(() => ({}));
-  if (value.action !== 'answer' && value.action !== 'edit') throw new Error('Agent 返回了无效操作，请重新发送');
-  return value.action;
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw new Error('Agent 输出格式无法读取');
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let buffer = '', action: AgentRouteAction | null = null, preview: DocumentEditPreview | undefined, completed = false;
+  const consume = (frame: string) => {
+    const lines = frame.split('\n'), event = lines.find(line => line.startsWith('event:'))?.slice(6).trim();
+    const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    if (!data) return;
+    const value = JSON.parse(data);
+    if (event === 'route') {
+      if (value.action !== 'answer' && value.action !== 'edit') throw new Error('Agent 返回了无效操作，请重新发送');
+      const nextAction: AgentRouteAction = value.action;
+      action = nextAction;
+      onEvent({ type: 'route', action: nextAction });
+    } else if (event === 'stage' && typeof value.text === 'string') onEvent({ type: 'stage', text: value.text });
+    else if (event === 'reasoning' && typeof value.text === 'string') onEvent({ type: 'reasoning', text: value.text });
+    else if (event === 'progress' && typeof value.generated === 'number') onEvent({ type: 'progress', generated: value.generated });
+    else if (event === 'delta' && typeof value.text === 'string') onEvent({ type: 'delta', text: value.text });
+    else if (event === 'done') {
+      completed = true;
+      if (action === 'edit') preview = value as DocumentEditPreview;
+    } else if (event === 'error') throw new Error(value.message || 'Agent 尚未完成，请重新发送');
+  };
+  try {
+    while (true) {
+      const result = await reader.read();
+      buffer = (buffer + decoder.decode(result.value, { stream: !result.done })).replace(/\r\n/g, '\n');
+      let index;
+      while ((index = buffer.indexOf('\n\n')) !== -1) {
+        consume(buffer.slice(0, index));
+        buffer = buffer.slice(index + 2);
+      }
+      if (completed) break;
+      if (result.done) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (!completed) throw new Error('Agent 连接已中断，已保留收到的内容');
+  const finalAction: AgentRouteAction | null = action;
+  if (!finalAction) throw new Error('Agent 未返回路由结果，请重新发送');
+  if (finalAction === 'edit' && !preview) throw new Error('Agent 未返回可确认的修改稿');
+  return { action: finalAction, preview };
 }
 
 export interface ChatTurn {
