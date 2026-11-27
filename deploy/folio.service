@@ -11,6 +11,7 @@ EnvironmentFile=/etc/folio/folio.env
 ExecStart=/opt/folio/current/folio-server -data /var/lib/folio -static /opt/folio/current/dist -examples /opt/folio/current/examples -origin ${FOLIO_ORIGIN} -listen 127.0.0.1:4387
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=200
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

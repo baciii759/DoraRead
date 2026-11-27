@@ -24,7 +24,9 @@ type OutlineSection struct {
 
 var numberedTitle = regexp.MustCompile(`^([0-9]+)\.[ \t]+`)
 var atxPrefix = regexp.MustCompile(`^[ \t]{0,3}#{1,6}[ \t]+`)
+var atxHeadingLine = regexp.MustCompile(`^( {0,3})(#{1,6})[ \t]+`)
 var setextMarker = regexp.MustCompile(`^[ \t]{0,3}(=+|-+)[ \t]*\r?$`)
+var closingHeadingHashes = regexp.MustCompile(`[ \t]+#+[ \t]*$`)
 
 func lineEnd(source []byte, start int) int {
 	if n := bytes.IndexByte(source[start:], '\n'); n >= 0 {
@@ -135,6 +137,92 @@ func validateFragment(markdown string, level int) error {
 		return ast.WalkContinue, nil
 	})
 	return err
+}
+
+// A model can return a heading that is equal to or above the insertion point.
+// Keep the authored hierarchy but move every heading below the target section.
+func normalizeFragmentHeadings(markdown string, level int) string {
+	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
+	atx := make([]int, len(lines))
+	setext := make([]int, len(lines))
+	minLevel := 0
+	var fence byte
+	fenceSize := 0
+	for index, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		indent := len(line) - len(trimmed)
+		if indent <= 3 && len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+			count := 0
+			for count < len(trimmed) && trimmed[count] == trimmed[0] {
+				count++
+			}
+			if count >= 3 {
+				if fence == 0 {
+					fence, fenceSize = trimmed[0], count
+				} else if trimmed[0] == fence && count >= fenceSize && strings.TrimSpace(trimmed[count:]) == "" {
+					fence = 0
+				}
+				continue
+			}
+		}
+		if fence != 0 {
+			continue
+		}
+		if match := atxHeadingLine.FindStringSubmatch(line); match != nil {
+			atx[index] = len(match[2])
+			if minLevel == 0 || atx[index] < minLevel {
+				minLevel = atx[index]
+			}
+			continue
+		}
+		if index > 0 && strings.TrimSpace(lines[index-1]) != "" && setextMarker.MatchString(line) && !atxHeadingLine.MatchString(lines[index-1]) {
+			setext[index] = 2
+			if strings.HasPrefix(strings.TrimSpace(line), "=") {
+				setext[index] = 1
+			}
+			if minLevel == 0 || setext[index] < minLevel {
+				minLevel = setext[index]
+			}
+		}
+	}
+	if minLevel == 0 || minLevel > level {
+		return markdown
+	}
+
+	remove := make([]bool, len(lines))
+	delta := level - minLevel + 1
+	for index := range lines {
+		if setext[index] > 0 {
+			title := strings.TrimSpace(lines[index-1])
+			if level >= 6 {
+				lines[index-1] = "**" + title + "**"
+			} else {
+				lines[index-1] = strings.Repeat("#", min(setext[index]+delta, 6)) + " " + title
+			}
+			remove[index] = true
+			continue
+		}
+		if atx[index] == 0 {
+			continue
+		}
+		match := atxHeadingLine.FindStringSubmatchIndex(lines[index])
+		if match == nil {
+			continue
+		}
+		if level >= 6 {
+			title := strings.TrimSpace(lines[index][match[5]:])
+			lines[index] = "**" + strings.TrimSpace(closingHeadingHashes.ReplaceAllString(title, "")) + "**"
+		} else {
+			lines[index] = lines[index][:match[4]] + strings.Repeat("#", min(atx[index]+delta, 6)) + lines[index][match[5]:]
+		}
+	}
+	result := make([]string, 0, len(lines))
+	for index, line := range lines {
+		if !remove[index] {
+			result = append(result, line)
+		}
+	}
+	return strings.Join(result, "\n")
 }
 
 func sequentialDomain(source []byte, sections []OutlineSection, level, start, end int) bool {

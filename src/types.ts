@@ -2,7 +2,8 @@ export interface Anchor { quote: string; start: number; prefix: string; suffix: 
 export interface Message { id: string; text: string; author: string; createdAt: number; editedAt?: number }
 export interface Thread { id: string; anchor: Anchor; resolved: boolean; messages: Message[]; createdAt: number }
 export interface Bookmark { id: string; anchor: Anchor; createdAt: number }
-export interface DocumentState { comments: Thread[]; bookmarks: Bookmark[]; scroll: number }
+export interface Highlight { id: string; anchor: Anchor; createdAt: number }
+export interface DocumentState { comments: Thread[]; bookmarks: Bookmark[]; highlights?: Highlight[]; scroll: number }
 export interface ReaderDocument {
   path: string; name: string; content: string; version: string; modifiedAt: number;
   assetBase: string; state: DocumentState; readonly: boolean;

@@ -11,7 +11,7 @@ if (!device) { device = crypto.randomUUID(); localStorage.setItem('folio-device'
 export async function request<T = unknown>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { method, credentials: 'same-origin', signal, headers: { 'X-Folio-Request': '1', 'X-Folio-Device': device!, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const value = await response.json().catch(() => ({}));
-  if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('folio-login-required')); throw new ApiError(response.status, value.error || '服务暂时无法连接'); }
+  if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('folio-login-required')); throw new ApiError(response.status, value.error || ([502, 503, 504].includes(response.status) ? '服务正在重启或暂时不可用，请稍后重试' : '服务暂时无法连接')); }
   return value as T;
 }
 export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
@@ -230,7 +230,7 @@ export function createCloudBridge(native?: Native): Native {
       const doc = await bridge.refresh(path);
       if (value.documentHash !== doc.version && !confirm('文档内容与导出时不同，是否继续导入并尝试定位引文？')) return null;
       const merge = <T extends { id: string }>(base: T[], next: T[]) => [...base.filter(a => !next.some(b => a.id === b.id)), ...next];
-      const state = { ...doc.state, comments: merge(doc.state.comments, value.state.comments), bookmarks: merge(doc.state.bookmarks, value.state.bookmarks) };
+      const state = { ...doc.state, comments: merge(doc.state.comments, Array.isArray(value.state.comments) ? value.state.comments : []), bookmarks: merge(doc.state.bookmarks, Array.isArray(value.state.bookmarks) ? value.state.bookmarks : []), highlights: merge(doc.state.highlights || [], Array.isArray(value.state.highlights) ? value.state.highlights : []) };
       await bridge.saveDocument(path, state); return (await bridge.refresh(path)).state;
     },
     async reveal(path) { const local = localPaths.get(path); if (native && local) await native.reveal(local); else { const doc = await bridge.refresh(path); download(doc.content, doc.name, 'text/markdown'); } },

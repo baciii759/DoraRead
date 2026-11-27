@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,34 @@ import (
 	"testing"
 	"time"
 )
+
+func TestAIModelsMetadataAndReasoningValidation(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(w, 200, AIModels{
+			Default: "meta-model",
+			Models:  []string{"meta-model"},
+			ModelDetails: map[string]AIModelDetail{
+				"meta-model": {ID: "meta-model", Label: "Meta Model", Multimodal: true, ContextWindow: 400000, ContextLabel: "400K", ReasoningEffort: []string{"low", "high"}},
+			},
+		})
+	}))
+	defer upstream.Close()
+	bridge := &AIBridge{URL: upstream.URL, Client: upstream.Client()}
+	catalog, err := bridge.models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if catalog.ModelDetails["meta-model"].ContextLabel != "400K" || !catalog.ModelDetails["meta-model"].Multimodal {
+		t.Fatal("model metadata was not passed through")
+	}
+	s := &Server{ai: bridge}
+	if err := s.checkAIModel(context.Background(), "meta-model", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkAIModel(context.Background(), "meta-model", "max"); err == nil {
+		t.Fatal("unsupported reasoning effort was accepted")
+	}
+}
 
 func setupAI(t *testing.T, handler http.HandlerFunc) (*Server, Object) {
 	t.Helper()
@@ -59,6 +88,10 @@ func TestAIStreamsSelectionWithoutSendingWholeDocument(t *testing.T) {
 		prompt, _ := body["prompt"].(string)
 		if body["model"] != "test-model" || !strings.Contains(prompt, "Selected passage") || strings.Contains(prompt, "Unrelated private paragraph") {
 			t.Error("incorrect AI context")
+		}
+		instructions, _ := body["instructions"].(string)
+		if !strings.Contains(instructions, "文档未涉及此内容，以下为通用知识") || !strings.Contains(instructions, "不要拒答") || !strings.Contains(instructions, "不得虚构文档原文") || !strings.Contains(instructions, "超出你的可靠知识范围") {
+			t.Error("general-knowledge fallback is missing from instructions")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"A useful explanation.\"}\n\nevent: done\ndata: {}\n\n")

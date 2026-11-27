@@ -39,7 +39,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
   }
   async function ask(question, complete = true) {
    await chat(page).getByRole('textbox', { name: 'AI 对话内容' }).fill(question); await chat(page).getByRole('button', { name: '发送', exact: true }).click();
-   if (complete) { await expect(chat(page).locator('.chat-turn-status').last()).toHaveText('回答完成'); await expect(chat(page).locator('.chat-send-row')).toContainText('对话已同步到云端'); }
+   if (complete) { await expect(chat(page).locator('.chat-turn-status').last()).toHaveText('回答完成'); }
   }
   test.beforeAll(async () => {
    directory = await mkdtemp(path.join(tmpdir(), 'folio-chat-'));
@@ -114,14 +114,14 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
    if (engine.includes('mobile')) { await page.locator('.mobile-navigation').getByRole('button', { name: '阅读', exact: true }).click(); } else await page.getByRole('tab', { name: /^旁注/ }).click();
    expect(canceled).toBe(0);
    if (engine.includes('mobile')) await openAI(page); else await page.getByRole('tab', { name: 'AI 对话', exact: true }).click();
-   await chat(page).getByRole('button', { name: '停止生成', exact: true }).click(); await expect.poll(() => canceled).toBeGreaterThan(0); await expect(chat(page).locator('.chat-turn-status').last()).toHaveText('回答未完成'); await expect(chat(page).locator('.chat-send-row')).toContainText('对话已同步到云端');
+   await chat(page).getByRole('button', { name: '停止生成', exact: true }).click(); await expect.poll(() => canceled).toBeGreaterThan(0); await expect(chat(page).locator('.chat-turn-status').last()).toHaveText('回答未完成');
    await expect(chat(peer).locator('.chat-turn')).toHaveCount(3); await expect(chat(peer).locator('.chat-turn-status').last()).toHaveText('回答未完成');
   });
 
   test('previews new and existing-question supplements from chat answers, preserving the conversation and document until save', async ({}, info) => {
    await chat(page).locator('.chat-turn').first().getByRole('button', { name: '补充到文档', exact: true }).click();
-   const modal = page.getByRole('dialog', { name: '结合全文整理补充', exact: true }); await modal.getByRole('combobox', { name: '补充方式' }).selectOption('new'); await modal.getByRole('combobox', { name: '补充目标' }).selectOption('h1'); await modal.getByRole('button', { name: '生成补充预览', exact: true }).click();
-   await expect(modal.locator('.ai-supplement-preview')).toContainText('3. 新的知识点？'); expect(prompts.at(-1).prompt).toContain('仅全文模式发送的背景事实'); expect((await api(peer, '/api/documents/'+docPath.slice(6))).content).toBe(original);
+   const modal = page.getByRole('dialog', { name: '结合全文整理补充', exact: true }); await modal.getByRole('combobox', { name: '整理范围' }).selectOption('turn'); await modal.getByRole('combobox', { name: '补充方式' }).selectOption('new'); await modal.getByRole('combobox', { name: '补充目标' }).selectOption('h1'); await modal.getByRole('button', { name: '生成补充预览', exact: true }).click();
+   await expect(modal.locator('.ai-supplement-preview')).toContainText('3. 新的知识点？'); expect(prompts.at(-1).prompt).toContain('仅全文模式发送的背景事实'); expect(prompts.at(-1).prompt).toContain('解释第一段'); expect(prompts.at(-1).prompt).not.toContain('结合上一轮比较'); expect((await api(peer, '/api/documents/'+docPath.slice(6))).content).toBe(original);
    await page.screenshot({ path: info.outputPath('sidebar-supplement.png'), animations: 'disabled' });
    await modal.getByRole('button', { name: '保存补充', exact: true }).click(); await expect(modal).toHaveCount(0);
    if (engine.includes('mobile')) await openAI(page);

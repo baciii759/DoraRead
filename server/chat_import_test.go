@@ -98,7 +98,7 @@ func chatFixture(t *testing.T, s *Server) ChatTurn {
 	if err := s.persist(); err != nil {
 		t.Fatal(err)
 	}
-	return ChatTurn{ID: "00000000-0000-0000-0000-000000000001", Context: ChatContext{Path: "cloud:" + doc.ID, Version: doc.Version, Title: doc.Name, Scope: "selection", Anchor: ChatAnchor{AIAnchor: AIAnchor{Quote: "A passage."}, Start: 8}}, Question: "Explain it", Answer: "A careful answer.", Model: "test-model", SkillIDs: []string{}, Status: "done", CreatedAt: 1}
+	return ChatTurn{ID: "00000000-0000-0000-0000-000000000001", Context: ChatContext{Path: "cloud:" + doc.ID, Version: doc.Version, Title: doc.Name, Scope: "selection", Anchor: ChatAnchor{AIAnchor: AIAnchor{Quote: "A passage."}, Start: 8}}, Question: "Explain it", Answer: "A careful answer.", Reasoning: "先确认问题，再给出结论。", Model: "test-model", SkillIDs: []string{}, Status: "done", CreatedAt: 1}
 }
 func TestChatTurnsPersistWithoutOverwritingConcurrentOrRepeatedWrites(t *testing.T) {
 	s := testServer(t)
@@ -136,7 +136,7 @@ func TestChatTurnsPersistWithoutOverwritingConcurrentOrRepeatedWrites(t *testing
 		Turns []ChatTurn `json:"turns"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &page)
-	if w.Code != 200 || len(page.Turns) != 2 || page.Turns[0].Answer != turn.Answer || page.Turns[1].Question != another.Question {
+	if w.Code != 200 || len(page.Turns) != 2 || page.Turns[0].Answer != turn.Answer || page.Turns[0].Reasoning != turn.Reasoning || page.Turns[1].Question != another.Question {
 		t.Fatal(w.Body.String())
 	}
 	backup := call(t, s, "GET", "/api/backup", nil, true)
@@ -157,7 +157,7 @@ func TestChatTurnsPersistWithoutOverwritingConcurrentOrRepeatedWrites(t *testing
 func TestChatContextValidationAndPagination(t *testing.T) {
 	s := testServer(t)
 	turn := chatFixture(t, s)
-	for _, mutate := range []func(*ChatTurn){func(v *ChatTurn) { v.Status = "generating" }, func(v *ChatTurn) { v.Context.Scope = "unknown" }, func(v *ChatTurn) { v.Context.Version = strings.Repeat("0", 64) }, func(v *ChatTurn) { v.Context.Path = "cloud:missing" }, func(v *ChatTurn) { v.ID = "../escape" }, func(v *ChatTurn) { v.Answer = strings.Repeat("x", 128001) }} {
+	for _, mutate := range []func(*ChatTurn){func(v *ChatTurn) { v.Status = "generating" }, func(v *ChatTurn) { v.Context.Scope = "unknown" }, func(v *ChatTurn) { v.Context.Version = strings.Repeat("0", 64) }, func(v *ChatTurn) { v.Context.Path = "cloud:missing" }, func(v *ChatTurn) { v.ID = "../escape" }, func(v *ChatTurn) { v.Answer = strings.Repeat("x", 128001) }, func(v *ChatTurn) { v.Reasoning = strings.Repeat("x", 160001) }} {
 		invalid := turn
 		mutate(&invalid)
 		w := call(t, s, "POST", "/api/ai/conversations", Object{"path": turn.Context.Path, "turn": invalid}, true)

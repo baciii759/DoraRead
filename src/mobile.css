@@ -124,6 +124,7 @@
   [data-platform="web"] .message-meta time { font-size: 10px; }
   [data-platform="web"] .message-menu > button { width: 36px; height: 40px; align-items: center; justify-content: center; opacity: 1; }
   [data-platform="web"] .message-body > p { font-size: 14px; line-height: 1.8; }
+  [data-platform="web"] .comment-markdown { font-size: 14px; }
   [data-platform="web"] .thread-actions { margin-inline: 12px; }
   [data-platform="web"] .thread-actions > button { min-height: 44px; font-size: 12px; }
   [data-platform="web"] .thread-actions > .icon-button { width: 44px; padding: 0; justify-content: center; }

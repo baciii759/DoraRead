@@ -20,8 +20,12 @@ func TestModelMetadataAndReasoningEffortSurviveTheBridge(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: reasoning\ndata: {\"text\":\"fixture reasoning\"}\n\nevent: delta\ndata: {\"text\":\"fixture answer\"}\n\nevent: done\ndata: {}\n\n")
 	})
-	metadata := json.RawMessage(`{"label":"Fixture model","context_window":1048576,"context_label":"1M","reasoning_effort":["low","high"]}`)
-	s.ai.catalog = AIModels{Default: "test-model", Models: []string{"test-model"}, Available: true, Details: map[string]json.RawMessage{"test-model": metadata}}
+	s.ai.catalog = AIModels{
+		Default: "test-model", Models: []string{"test-model"}, Available: true,
+		ModelDetails: map[string]AIModelDetail{"test-model": {
+			ID: "test-model", Label: "Fixture model", ContextWindow: 1048576, ContextLabel: "1M", ReasoningEffort: []string{"low", "high"},
+		}},
+	}
 	s.ai.checked = time.Now()
 	w := call(t, s, "GET", "/api/ai/models", nil, true)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "1048576") {

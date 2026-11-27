@@ -1,17 +1,20 @@
 import { folio, isCloud } from '../platform';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Copy, MessageSquare, MessageSquarePlus, Sparkles } from 'lucide-react';
+import { BookmarkPlus, Copy, Highlighter, MessageSquare, MessageSquarePlus, Sparkles } from 'lucide-react';
 import DOMPurify from 'dompurify';
 import { captureSelection, findMatches, locateAnchor, makeAnchor, plainText, rangeForOffsets } from '../lib/anchors';
 import { renderMarkdown, wordCount } from '../lib/markdown';
 import type { Anchor, Heading, Preferences, ReaderDocument, ReaderHandle, SelectionInfo, Thread } from '../types';
+import type { DocumentEditPreview } from '../cloud/ai';
 
 interface Props {
   document: ReaderDocument; prefs: Preferences; activeThread: string | null; draft: Anchor | null;
+  preview?: DocumentEditPreview;
   query: string; caseSensitive: boolean; matchIndex: number; dark: boolean;
   onHeadings: (headings: Heading[]) => void; onActiveHeading: (id: string) => void;
   onSelection: (value: SelectionInfo | null) => void; selection: SelectionInfo | null;
   onComment: (anchor: Anchor) => void; onBookmark: (anchor: Anchor) => void;
+  onHighlight: (anchor: Anchor) => void; onDeleteHighlight: (id: string) => void;
   onThread: (thread: Thread) => void; onMissing: (ids: string[]) => void;
   onSearchCount: (count: number) => void; onScroll: (ratio: number) => void;
   onLink: (href: string) => void; onToast: (message: string) => void;
@@ -26,11 +29,12 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   const matchesRef = useRef<{ start: number; end: number }[]>([]);
   const [revision, setRevision] = useState(0);
   const [markers, setMarkers] = useState<{ id: string; top: number; resolved: boolean }[]>([]);
+  const [highlightMenu, setHighlightMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const scrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoringRef = useRef(false);
   const propsRef = useRef(props); propsRef.current = props;
-  const rendered = useMemo(() => renderMarkdown(props.document.content, props.document.assetBase), [props.document.content, props.document.assetBase]);
-  const words = useMemo(() => wordCount(props.document.content), [props.document.content]);
+  const rendered = useMemo(() => renderMarkdown(props.preview?.content ?? props.document.content, props.document.assetBase), [props.document.content, props.preview?.content, props.document.assetBase]);
+  const words = useMemo(() => wordCount(props.preview?.content ?? props.document.content), [props.document.content, props.preview?.content]);
 
   const scrollRange = useCallback((range: Range, smooth = true) => {
     restoringRef.current = false;
@@ -155,10 +159,44 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     return () => { cancelled = true; clearTimeout(restoreTimer); resize.disconnect(); scroller?.removeEventListener('wheel', onInteract); scroller?.removeEventListener('pointerdown', onInteract); };
   }, [rendered]);
 
+  const previewContent = props.preview?.content;
+  const previewVersion = props.preview?.version;
+  const markedPreview = useRef('');
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const key = previewContent ? [previewVersion, propsRef.current.preview?.summary, previewContent.length, previewContent.slice(-60)].join('|') : '';
+    if (markedPreview.current === key) return;
+    markedPreview.current = key;
+    root.querySelectorAll<HTMLElement>('.ai-edit-changed').forEach(element => element.classList.remove('ai-edit-changed'));
+    if (!previewContent) return;
+    // Compare rendered blocks against the saved version so only new or rewritten
+    // blocks are highlighted, without depending on Markdown offsets.
+    const baseline = globalThis.document.createElement('div');
+    baseline.innerHTML = renderMarkdown(propsRef.current.document.content, propsRef.current.document.assetBase).html;
+    const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,td,th';
+    const known = new Set([...baseline.querySelectorAll(selector)].map(element => (element.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean));
+    let first: HTMLElement | null = null;
+    root.querySelectorAll<HTMLElement>(selector).forEach(element => {
+      const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || known.has(text) || element.closest('.ai-edit-changed')) return;
+      element.classList.add('ai-edit-changed');
+      first ||= element;
+    });
+    if (first) requestAnimationFrame(() => first?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [rendered, previewContent, previewVersion]);
+
   useLayoutEffect(() => {
     const root = rootRef.current, paper = paperRef.current;
     if (!root || !paper) return;
-    const text = plainText(root), normal: Range[] = [], active: Range[] = [], resolved: Range[] = [], bookmarks: Range[] = [];
+    if (propsRef.current.preview) {
+      if ('highlights' in CSS) ['folio-comments', 'folio-active', 'folio-resolved', 'folio-bookmarks', 'folio-highlights'].forEach(name => CSS.highlights.delete(name));
+      propsRef.current.onMissing([]);
+      propsRef.current.onSelection(null);
+      setMarkers(previous => previous.length ? [] : previous);
+      return;
+    }
+    const text = plainText(root), normal: Range[] = [], active: Range[] = [], resolved: Range[] = [], bookmarks: Range[] = [], highlights: Range[] = [];
     const nextMarkers: { id: string; top: number; resolved: boolean }[] = [], missing: string[] = [];
     for (const thread of props.document.state.comments) {
       const location = locateAnchor(text, thread.anchor);
@@ -171,16 +209,21 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
       const location = locateAnchor(text, bookmark.anchor), range = location && rangeForOffsets(root, location.start, location.end);
       if (range) bookmarks.push(range);
     }
+    for (const highlight of props.document.state.highlights || []) {
+      const location = locateAnchor(text, highlight.anchor), range = location && rangeForOffsets(root, location.start, location.end);
+      if (range) highlights.push(range);
+    }
     const pending = props.draft && locateAnchor(text, props.draft), pendingRange = pending && rangeForOffsets(root, pending.start, pending.end);
     if ('highlights' in CSS) {
       CSS.highlights.set('folio-comments', new Highlight(...normal));
       CSS.highlights.set('folio-active', new Highlight(...active, ...(pendingRange ? [pendingRange] : [])));
       CSS.highlights.set('folio-resolved', new Highlight(...resolved));
       CSS.highlights.set('folio-bookmarks', new Highlight(...bookmarks));
+      CSS.highlights.set('folio-highlights', new Highlight(...highlights));
     }
     setMarkers(previous => JSON.stringify(previous) === JSON.stringify(nextMarkers) ? previous : nextMarkers);
     propsRef.current.onMissing(missing);
-  }, [props.document.state.comments, props.document.state.bookmarks, props.activeThread, props.draft, revision, rendered, props.prefs.fontSize, props.prefs.contentWidth, props.prefs.lineHeight, props.prefs.fontFamily]);
+  }, [props.document.state.comments, props.document.state.bookmarks, props.document.state.highlights, props.activeThread, props.draft, revision, rendered, props.preview?.version, props.prefs.fontSize, props.prefs.contentWidth, props.prefs.lineHeight, props.prefs.fontFamily]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -199,7 +242,9 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   }, [props.matchIndex, props.query, props.caseSensitive, revision, scrollRange]);
   useEffect(() => {
     function selectionChange() {
+      if (propsRef.current.preview) { propsRef.current.onSelection(null); return; }
       const next = capture();
+      if (next) setHighlightMenu(null);
       propsRef.current.onSelection(next);
     }
     document.addEventListener('selectionchange', selectionChange);
@@ -208,6 +253,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   useEffect(() => () => { if (scrollTimer.current) clearTimeout(scrollTimer.current); }, []);
 
   function onClick(event: React.MouseEvent) {
+    if (propsRef.current.preview) return;
     const target = event.target as HTMLElement;
     const copy = target.closest('[data-copy-code]');
     if (copy) { const code = copy.closest('.code-block')?.querySelector('code')?.textContent; if (code) void folio.copy(code).then(() => props.onToast('代码已复制')); return; }
@@ -234,9 +280,12 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     const offset = plainText(before.cloneContents()).length;
     const text = plainText(root);
     const thread = props.document.state.comments.find(t => { const loc = locateAnchor(text, t.anchor); return loc && offset >= loc.start && offset <= loc.end; });
-    if (thread) props.onThread(thread);
+    if (thread) { setHighlightMenu(null); props.onThread(thread); return; }
+    const highlight = (props.document.state.highlights || []).find(h => { const loc = locateAnchor(text, h.anchor); return loc && offset >= loc.start && offset <= loc.end; });
+    setHighlightMenu(highlight ? { id: highlight.id, x: event.clientX, y: event.clientY } : null);
   }
   return <div className="reader-scroller" ref={scrollRef} onScroll={() => {
+    setHighlightMenu(null);
     propsRef.current.onSelection(propsRef.current.compact ? capture() : null);
     const container = scrollRef.current;
     if (!container) return;
@@ -245,13 +294,14 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     if (scrollTimer.current) clearTimeout(scrollTimer.current);
     scrollTimer.current = setTimeout(() => { propsRef.current.onScroll(container.scrollTop / Math.max(1, container.scrollHeight - container.clientHeight)); }, 240);
   }}>
-    <div className="reading-paper" ref={paperRef} style={{ maxWidth: props.prefs.contentWidth + 100 }}>
+    <div className={`reading-paper${props.preview ? ' edit-previewing' : ''}`} ref={paperRef} style={{ maxWidth: props.prefs.contentWidth + 100 }}>
       <div className="document-eyebrow"><span className="document-label">MARKDOWN · 阅读空间</span><span>{new Intl.NumberFormat('zh-CN').format(words)} 字<span className="meta-dot">·</span>约 {Math.max(1, Math.ceil(words / 420))} 分钟</span></div>
       <article ref={rootRef} className={`markdown-body font-${props.prefs.fontFamily} ${props.prefs.showLineNumbers ? 'with-line-numbers' : ''}`} style={{ fontSize: props.prefs.fontSize, lineHeight: props.prefs.lineHeight }} onClick={onClick} dangerouslySetInnerHTML={{ __html: rendered.html }}/>
       <div className="document-end"><span/><span>读到这里，也是一种抵达。</span><span/></div>
       {markers.map((marker, index) => <button key={marker.id} className={`annotation-marker ${marker.id === props.activeThread ? 'active' : ''} ${marker.resolved ? 'resolved' : ''}`} style={{ top: marker.top, transform: `translateX(${markers.slice(0, index).filter(x => Math.abs(x.top - marker.top) < 25).length * 21}px)` }} aria-label="查看这段文字的评论" onClick={() => { const thread = props.document.state.comments.find(t => t.id === marker.id); if (thread) props.onThread(thread); }}><MessageSquare size={13}/></button>)}
     </div>
-    {props.selection && <div className="selection-toolbar" style={{ left: Math.min(window.innerWidth - 170, Math.max(120, props.selection.x)), top: Math.max(70, props.selection.y - 48) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><button onClick={() => props.onComment(props.selection!.anchor)} title="添加旁注 ⌘⇧M"><MessageSquarePlus size={15}/><span>评论</span></button><span className="selection-divider"/>{isCloud && props.onAsk && <button onClick={() => props.onAsk?.(props.selection!.anchor)} title="对选中文字提问" aria-label="AI 提问"><Sparkles size={15}/><span>提问</span></button>}<button onClick={() => props.onBookmark(props.selection!.anchor)} title="添加书签"><BookmarkPlus size={15}/></button><button onClick={() => void folio.copy(props.selection!.anchor.quote).then(() => props.onToast('选中文字已复制'))} title="复制选中文字"><Copy size={14}/></button></div>}
+    {props.selection && <div className="selection-toolbar" style={{ left: Math.min(window.innerWidth - 170, Math.max(120, props.selection.x)), top: Math.max(70, props.selection.y - 48) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><button onClick={() => props.onComment(props.selection!.anchor)} title="添加旁注 ⌘⇧M"><MessageSquarePlus size={15}/><span>评论</span></button><button onClick={() => props.onHighlight(props.selection!.anchor)} title="高亮选中内容" aria-label="高亮选中内容"><Highlighter size={15}/><span>高亮</span></button><span className="selection-divider"/>{isCloud && props.onAsk && <button onClick={() => props.onAsk?.(props.selection!.anchor)} title="对选中文字提问" aria-label="AI 提问"><Sparkles size={15}/><span>提问</span></button>}<button onClick={() => props.onBookmark(props.selection!.anchor)} title="添加书签"><BookmarkPlus size={15}/></button><button onClick={() => void folio.copy(props.selection!.anchor.quote).then(() => props.onToast('选中文字已复制'))} title="复制选中文字"><Copy size={14}/></button></div>}
+    {highlightMenu && <div className="selection-toolbar highlight-toolbar" role="toolbar" aria-label="高亮操作" style={{ left: Math.min(window.innerWidth - 150, Math.max(110, highlightMenu.x)), top: Math.max(70, highlightMenu.y - 44) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><span>已高亮</span><button onClick={() => { props.onDeleteHighlight(highlightMenu.id); setHighlightMenu(null); }} title="取消这处高亮"><Highlighter size={14}/><span>取消高亮</span></button></div>}
   </div>;
 });
 export default Reader;

@@ -10,7 +10,7 @@ const DEFAULT_PREFS = {
 const freshState = () => ({ version: 1, prefs: { ...DEFAULT_PREFS }, recents: [], docs: {}, session: { paths: [], active: null } });
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const supported = file => /\.(md|markdown|mdown|mkd|txt)$/i.test(file);
-const emptyDoc = () => ({ comments: [], bookmarks: [], scroll: 0 });
+const emptyDoc = () => ({ comments: [], bookmarks: [], highlights: [], scroll: 0 });
 
 class Store {
   constructor(directory) {
@@ -82,7 +82,12 @@ function validateDocument(input) {
     }
   }
   for (const b of input.bookmarks) if (!string(b.id, 100) || !validateAnchor(b.anchor) || !Number.isFinite(b.createdAt)) throw new Error('书签格式无效');
-  const normalized = { comments: input.comments, bookmarks: input.bookmarks, scroll: Number.isFinite(input.scroll) ? Math.max(0, Math.min(1, input.scroll)) : 0 };
+  const highlights = Array.isArray(input.highlights) ? input.highlights : [];
+  for (const h of highlights) {
+    if (!string(h.id, 100) || !h.id || ids.has(h.id) || !validateAnchor(h.anchor) || !Number.isFinite(h.createdAt)) throw new Error('高亮格式无效');
+    ids.add(h.id);
+  }
+  const normalized = { comments: input.comments, bookmarks: input.bookmarks, highlights, scroll: Number.isFinite(input.scroll) ? Math.max(0, Math.min(1, input.scroll)) : 0 };
   if (JSON.stringify(normalized).length > 8 * 1024 * 1024) throw new Error('批注资料过大');
   return normalized;
 }
@@ -91,7 +96,7 @@ function mergeAnnotations(existing, incoming) {
   const valid = validateDocument(incoming);
   // Same IDs are replaced by explicit import, avoiding duplicated threads on repeated imports.
   const merge = (a, b) => [...a.filter(x => !b.some(y => y.id === x.id)), ...b];
-  return { ...existing, comments: merge(existing.comments, valid.comments), bookmarks: merge(existing.bookmarks, valid.bookmarks) };
+  return { ...existing, comments: merge(existing.comments, valid.comments), bookmarks: merge(existing.bookmarks, valid.bookmarks), highlights: merge(existing.highlights || [], valid.highlights) };
 }
 
 function contained(root, file) {

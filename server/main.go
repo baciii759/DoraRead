@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -22,12 +23,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -487,6 +490,21 @@ func validateState(state Object) error {
 		b, ok := value.(map[string]any)
 		if !ok || !validID(b["id"]) || !anchorOK(b["anchor"]) {
 			return fail(400, "书签格式无效")
+		}
+	}
+	if raw, exists := state["highlights"]; exists && raw != nil {
+		highlights, ok := raw.([]any)
+		if !ok {
+			return fail(400, "高亮格式无效")
+		}
+		for _, value := range highlights {
+			highlight, ok := value.(map[string]any)
+			if !ok || !validID(highlight["id"]) || !anchorOK(highlight["anchor"]) {
+				return fail(400, "高亮格式无效")
+			}
+			if _, ok := highlight["createdAt"].(float64); !ok {
+				return fail(400, "高亮时间无效")
+			}
 		}
 	}
 	b, _ := json.Marshal(state)
@@ -1179,5 +1197,18 @@ func main() {
 	}
 	server := &http.Server{Addr: *listen, Handler: s, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	log.Printf("Folio listening on %s", *listen)
-	log.Fatal(server.ListenAndServe())
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Folio stopped: %v", err)
+		}
+	}()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+	// Deploys and restarts must not cut off an answer that is already streaming.
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		_ = server.Close()
+	}
 }
