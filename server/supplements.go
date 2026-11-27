@@ -154,6 +154,8 @@ type supplementProgress struct {
 	Event     string
 	Text      string
 	Generated int
+	Model     string
+	Usage     aiUsage
 }
 
 type supplementObserver func(supplementProgress) error
@@ -182,9 +184,7 @@ func collectAIJSONLimited(reader io.Reader, observe supplementObserver, maxOutpu
 		if data.Len() == 0 {
 			return false, nil
 		}
-		var value struct {
-			Text string `json:"text"`
-		}
+		var value aiStreamEvent
 		if err := json.Unmarshal([]byte(data.String()), &value); err != nil {
 			return false, fail(502, "补充内容格式无效，请重新生成")
 		}
@@ -206,6 +206,15 @@ func collectAIJSONLimited(reader io.Reader, observe supplementObserver, maxOutpu
 				}
 			}
 		case "done":
+			if observe != nil {
+				progress := supplementProgress{Event: event, Model: value.Model}
+				if value.Usage != nil {
+					progress.Usage = *value.Usage
+				}
+				if err := observe(progress); err != nil {
+					return false, err
+				}
+			}
 			return true, nil
 		case "error":
 			return false, fail(502, "AI 未完成补充整理，请重新生成")
@@ -668,6 +677,9 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		var observe supplementObserver
 		if input.Stream {
 			observe = func(progress supplementProgress) error {
+				if progress.Event == "done" {
+					return nil
+				}
 				if progress.Event == "reasoning" {
 					return send("reasoning", Object{"text": progress.Text})
 				}
@@ -694,6 +706,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		}
 		result, collectErr := collectAIJSONObserved(response.Body, combinedObserve)
 		_ = response.Body.Close()
+		captured.apply(llmSpan)
 		llmSpan.End(captured.output.String(), collectErr)
 		if collectErr != nil {
 			if ctx.Err() != nil {

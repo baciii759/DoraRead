@@ -122,6 +122,7 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 	defer response.Body.Close()
 	var captured captureObserver
 	value, err := collectAIJSONLimited(response.Body, captured.Observe, 4096)
+	captured.apply(span)
 	if err != nil {
 		span.End("", err)
 		return "", err

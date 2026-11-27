@@ -22,7 +22,7 @@ func TestCollectAIJSONObservedPreservesDeltaText(t *testing.T) {
 	stream := "event: reasoning\ndata: {\"text\":\"先判断结构\"}\n\n" +
 		"event: delta\ndata: {\"text\":\"{\\\"action\\\":\\\"new\\\"\"}\n\n" +
 		"event: delta\ndata: {\"text\":\",\\\"title\\\":\\\"t\\\"}\"}\n\n" +
-		"event: done\ndata: {}\n\n"
+		"event: done\ndata: {\"model\":\"test-model\",\"usage\":{\"input_tokens\":50,\"output_tokens\":10,\"total_tokens\":60}}\n\n"
 	var captured captureObserver
 	value, err := collectAIJSONObserved(strings.NewReader(stream), func(progress supplementProgress) error {
 		return captured.Observe(progress)
@@ -38,5 +38,9 @@ func TestCollectAIJSONObservedPreservesDeltaText(t *testing.T) {
 	}
 	if captured.reasoning.String() != "先判断结构" {
 		t.Fatalf("reasoning text was not captured: %q", captured.reasoning.String())
+	}
+	usage := captured.usage.normalized()
+	if usage.InputTokens != 50 || usage.OutputTokens != 10 || captured.model != "test-model" {
+		t.Fatalf("usage was not captured: %#v model=%q", usage, captured.model)
 	}
 }

@@ -239,6 +239,64 @@ func writeEvent(w http.ResponseWriter, event string, value any) error {
 	return http.NewResponseController(w).Flush()
 }
 
+type responseUsage struct {
+	InputTokens        int `json:"input_tokens"`
+	OutputTokens       int `json:"output_tokens"`
+	TotalTokens        int `json:"total_tokens"`
+	PromptTokens       int `json:"prompt_tokens"`
+	CompletionTokens   int `json:"completion_tokens"`
+	CachedTokens       int `json:"cached_tokens"`
+	ReasoningTokens    int `json:"reasoning_tokens"`
+	InputTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
+	OutputTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
+}
+
+func (u responseUsage) payload() map[string]any {
+	input, output := u.InputTokens, u.OutputTokens
+	if input == 0 {
+		input = u.PromptTokens
+	}
+	if output == 0 {
+		output = u.CompletionTokens
+	}
+	total := u.TotalTokens
+	if total == 0 {
+		total = input + output
+	}
+	cached := u.CachedTokens
+	if cached == 0 {
+		cached = u.InputTokensDetails.CachedTokens
+	}
+	reasoning := u.ReasoningTokens
+	if reasoning == 0 {
+		reasoning = u.OutputTokensDetails.ReasoningTokens
+	}
+	if input == 0 && output == 0 && total == 0 && cached == 0 && reasoning == 0 {
+		return nil
+	}
+	value := map[string]any{}
+	if input > 0 {
+		value["input_tokens"] = input
+	}
+	if output > 0 {
+		value["output_tokens"] = output
+	}
+	if total > 0 {
+		value["total_tokens"] = total
+	}
+	if cached > 0 {
+		value["cached_tokens"] = cached
+	}
+	if reasoning > 0 {
+		value["reasoning_tokens"] = reasoning
+	}
+	return value
+}
+
 func relayResponse(ctx context.Context, w http.ResponseWriter, body io.Reader, model string) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 16<<10), 4<<20)
@@ -256,6 +314,7 @@ func relayResponse(ctx context.Context, w http.ResponseWriter, body io.Reader, m
 				Error struct {
 					Code string `json:"code"`
 				} `json:"error"`
+				Usage responseUsage `json:"usage"`
 			} `json:"response"`
 			Error struct {
 				Code string `json:"code"`
@@ -276,7 +335,11 @@ func relayResponse(ctx context.Context, w http.ResponseWriter, body io.Reader, m
 			if event.Response.Model != "" {
 				model = event.Response.Model
 			}
-			return true, writeEvent(w, "done", map[string]string{"model": model})
+			done := map[string]any{"model": model}
+			if usage := event.Response.Usage.payload(); usage != nil {
+				done["usage"] = usage
+			}
+			return true, writeEvent(w, "done", done)
 		case "response.failed", "error":
 			if event.Response.Error.Code == "insufficient_quota" || event.Error.Code == "insufficient_quota" || event.Code == "insufficient_quota" {
 				return false, requestError{429, "insufficient_quota", "OpenAI 项目额度不足，请检查 API 账单和额度。"}

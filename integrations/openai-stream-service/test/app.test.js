@@ -79,6 +79,34 @@ test('routes parallel JSON requests to their own model and reports the resolved 
   }));
 });
 
+test('relays completed model and exact token usage', async t => {
+  const url = await start(t, { responses: { create: async function* () {
+    yield { type: 'response.completed', response: {
+      model: 'test-model-snapshot',
+      usage: {
+        input_tokens: 1200,
+        output_tokens: 45,
+        total_tokens: 1245,
+        input_tokens_details: { cached_tokens: 300 },
+        output_tokens_details: { reasoning_tokens: 12 },
+      },
+    } };
+  } } });
+  const text = await (await fetch(url, jsonRequest)).text();
+  const done = text.split('\n\n').find(frame => frame.startsWith('event: done'));
+  assert.ok(done);
+  assert.deepEqual(JSON.parse(done.split('\n')[1].slice(6)), {
+    model: 'test-model-snapshot',
+    usage: {
+      input_tokens: 1200,
+      output_tokens: 45,
+      total_tokens: 1245,
+      cached_tokens: 300,
+      reasoning_tokens: 12,
+    },
+  });
+});
+
 test('rejects unknown, malformed and duplicate model choices before any upstream work', async t => {
   const url = await start(t, {});
   for (const model of ['unknown', '', null, ['alternate-model']]) {

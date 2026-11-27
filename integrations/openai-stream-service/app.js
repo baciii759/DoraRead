@@ -18,6 +18,24 @@ function eventFrame(event, data) {
   return 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n';
 }
 
+function responseUsage(value) {
+  if (!value || typeof value !== 'object') return undefined;
+  const count = field => Number.isSafeInteger(field) && field >= 0 ? field : undefined;
+  const input = count(value.input_tokens ?? value.prompt_tokens);
+  const output = count(value.output_tokens ?? value.completion_tokens);
+  const total = count(value.total_tokens) ?? (input === undefined || output === undefined ? undefined : input + output);
+  const cached = count(value.input_tokens_details?.cached_tokens ?? value.cached_tokens);
+  const reasoning = count(value.output_tokens_details?.reasoning_tokens ?? value.reasoning_tokens);
+  if ([input, output, total, cached, reasoning].every(item => item === undefined)) return undefined;
+  return {
+    ...(input === undefined ? {} : { input_tokens: input }),
+    ...(output === undefined ? {} : { output_tokens: output }),
+    ...(total === undefined ? {} : { total_tokens: total }),
+    ...(cached === undefined ? {} : { cached_tokens: cached }),
+    ...(reasoning === undefined ? {} : { reasoning_tokens: reasoning }),
+  };
+}
+
 // Upstream errors may quote credentials or uploaded content. Expose only known messages.
 function publicError(error) {
   if (error instanceof RequestError) return error;
@@ -69,7 +87,13 @@ async function chat(req, res, { client, model: defaultModel, models, transcripti
         }
         break;
       case 'response.completed':
-        res.end(eventFrame('done', { model: event.response?.model ?? model }));
+        {
+          const usage = responseUsage(event.response?.usage);
+          res.end(eventFrame('done', {
+            model: event.response?.model ?? model,
+            ...(usage ? { usage } : {}),
+          }));
+        }
         return;
       case 'response.incomplete':
         throw new RequestError(502, 'incomplete_response', 'OpenAI 提前结束了回复，已保留收到的内容。');

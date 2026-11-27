@@ -474,6 +474,8 @@ type tracedSSE struct {
 	data        strings.Builder
 	output      strings.Builder
 	reasoning   strings.Builder
+	model       string
+	usage       aiUsage
 	streamError error
 	done        bool
 }
@@ -512,10 +514,7 @@ func (w *tracedSSE) consumeEvent() {
 		w.event = ""
 		return
 	}
-	var value struct {
-		Text    string `json:"text"`
-		Message string `json:"message"`
-	}
+	var value aiStreamEvent
 	if json.Unmarshal([]byte(w.data.String()), &value) == nil {
 		switch w.event {
 		case "delta":
@@ -529,6 +528,10 @@ func (w *tracedSSE) consumeEvent() {
 			}
 			w.streamError = errors.New(message)
 		case "done":
+			w.model = value.Model
+			if value.Usage != nil {
+				w.usage = *value.Usage
+			}
 			w.done = true
 		}
 	}
@@ -556,6 +559,7 @@ func (w *tracedSSE) finish(fallbackErr error) error {
 			w.span.span.Attributes["reasoning.chars"] = w.reasoning.Len()
 		}
 	}
+	w.usage.apply(w.span, w.model)
 	w.span.End(w.output.String(), err)
 	return err
 }
@@ -563,6 +567,8 @@ func (w *tracedSSE) finish(fallbackErr error) error {
 type captureObserver struct {
 	output    strings.Builder
 	reasoning strings.Builder
+	model     string
+	usage     aiUsage
 }
 
 func (c *captureObserver) Observe(progress supplementProgress) error {
@@ -570,6 +576,13 @@ func (c *captureObserver) Observe(progress supplementProgress) error {
 		c.output.WriteString(progress.Text)
 	} else if progress.Event == "reasoning" {
 		c.reasoning.WriteString(progress.Text)
+	} else if progress.Event == "done" {
+		c.model = progress.Model
+		c.usage = progress.Usage
 	}
 	return nil
+}
+
+func (c *captureObserver) apply(span *aiTraceSpan) {
+	c.usage.apply(span, c.model)
 }
