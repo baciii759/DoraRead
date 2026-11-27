@@ -13,10 +13,9 @@ import { useCompactLayout } from './lib/mobile';
 import AskAI from './components/AskAI';
 import AIChat from './components/AIChat';
 import AISupplement from './components/AISupplement';
-import AIDocumentEdit from './components/AIDocumentEdit';
 import SkillsPanel from './components/Skills';
 import { saveChatTurn } from './cloud/chat-storage';
-import type { AIContext, AIResult, ChatTurn, SupplementPreview, ChatSession, AIReference, CommentCitation, DocumentEditLaunch, DocumentEditPreview } from './cloud/ai';
+import type { AIContext, AIResult, ChatTurn, SupplementPreview, ChatSession, AIReference, CommentCitation, DocumentEditPreview, PendingDocumentEdit } from './cloud/ai';
 
 const defaultPrefs: Preferences = { theme: 'light', fontSize: 17, lineHeight: 1.9, contentWidth: 740, fontFamily: 'sans', sidebar: true, comments: true, author: '我', restoreSession: true, showLineNumbers: true };
 type PendingAction = { kind: 'close-tab' | 'reload'; path: string } | { kind: 'quit' };
@@ -32,7 +31,7 @@ export default function App() {
   const [chatReferences, setChatReferences] = useState<Record<string, AIReference>>({});
   const [chatSessionRequests,setChatSessionRequests]=useState<Record<string,{id:string;nonce:number}>>({});
   const [chatSupplement, setChatSupplement] = useState<ChatTurn | null>(null);
-  const [chatEdit, setChatEdit] = useState<DocumentEditLaunch | null>(null);
+  const [pendingEdits, setPendingEdits] = useState<Record<string, PendingDocumentEdit | undefined>>({});
   const [skillsRevision, setSkillsRevision] = useState(0);
   const aiCommentIdRef = useRef('');
   const [docs, setDocs] = useState<ReaderDocument[]>([]);
@@ -80,6 +79,7 @@ export default function App() {
   const writesRef = useRef(new Set<Promise<unknown>>());
   const nextHeadingRef = useRef<string | null>(null);
   const document = docs.find(d => d.path === activePath);
+  const pendingEdit = document ? pendingEdits[document.path] : undefined;
   const dark = prefs.theme === 'dark' || prefs.theme === 'system' && systemDark;
   const dirty = !!document && buffers[document.path] !== undefined && buffers[document.path] !== document.content;
   const activeRef = useRef(activePath); activeRef.current = activePath;
@@ -330,7 +330,7 @@ export default function App() {
   async function applyDocumentEdit(preview: DocumentEditPreview) {
     const doc = docsRef.current.find(value => value.path === preview.path);
     if (!doc || doc.readonly) throw new Error('这份文档无法修改，请创建副本后再修改');
-    if (doc.version !== preview.version) throw new Error('修改期间原文已更新，请关闭窗口后重新生成');
+    if (doc.version !== preview.version) throw new Error('修改期间原文已更新，请重新发起修改');
     if (buffersRef.current[doc.path] !== undefined && buffersRef.current[doc.path] !== doc.content) throw new Error('源文有未保存的修改，请先保存，避免覆盖草稿');
     const write = folio.save(doc.path, preview.content, preview.version);
     await trackWrite(write);
@@ -342,7 +342,12 @@ export default function App() {
     buffersRef.current = next;
     setBuffers(next);
     setExternalChanged(previous => ({ ...previous, [doc.path]: false }));
-    setChatEdit(null);
+    setPendingEdits(previous => {
+      if (!(doc.path in previous)) return previous;
+      const next = { ...previous };
+      delete next[doc.path];
+      return next;
+    });
     setSource(false);
     notify('文档修改已保存，并同步到云端');
   }
@@ -494,13 +499,34 @@ export default function App() {
     }
   };
 
-  const blockingModal=!!(aiContext||settingsOpen||skillsOpen||shortcutsOpen||pending||chatSupplement||chatEdit);
+  const blockingModal=!!(aiContext||settingsOpen||skillsOpen||shortcutsOpen||pending||chatSupplement);
   function overAIInput(event: {clientX:number;clientY:number}) {
     if(!isCloud||!commentsVisible||rightMode!=='ai')return false;
     const panel=globalThis.document.querySelector('.comments-panel.right-panel-ai:not([hidden])');if(!panel)return false;
     const rect=panel.getBoundingClientRect();return event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<=rect.bottom;
   }
-  const chatSidebar = isCloud ? docs.length ? docs.map(chatDoc => <div key={chatDoc.path} className="chat-document-session" hidden={chatDoc.path !== activePath}><AIChat document={chatDoc} active={commentsVisible && rightMode === 'ai' && chatDoc.path === activePath} dirty={buffers[chatDoc.path] !== undefined && buffers[chatDoc.path] !== chatDoc.content} skillsRevision={skillsRevision} reference={chatReferences[chatDoc.path]} sessionRequest={chatSessionRequests[chatDoc.path]} onSelectSession={selectChatSession} onLocateComment={citation=>locateComment(citation,chatDoc.path)} onCurrentAnchor={() => readerRef.current?.currentAnchor() || null} onManageSkills={() => setSkillsOpen(true)} onExpand={context => { aiCommentIdRef.current = uid(); setAIContext(context); if (compact) setMobilePanel(null); }} onSupplement={turn => setChatSupplement({ ...turn, context: { ...turn.context, version: chatDoc.version, sessionId: turn.sessionId } })} onEditDocument={launch => { setChatEdit({ ...launch, context: { ...launch.context, version: chatDoc.version } }); if (compact) setMobilePanel(null); }} onComment={turn => saveAIComment({ question: turn.question, answer: turn.answer, model: turn.model, complete: turn.status === 'done' }, turn.context, 'chat-' + turn.id)} onLocate={anchor => { if (compact) setMobilePanel(null); if (!readerRef.current?.jump(anchor)) notify('引文在当前文档中无法定位，对话仍然保留'); }}/></div>) : <div className="chat-empty"><Sparkles size={26}/><h3>打开文档，开始对话</h3><button className="subtle-button" onClick={() => void open()}>打开 Markdown 文件</button></div> : undefined;
+  const chatSidebar = isCloud ? docs.length ? docs.map(chatDoc => <div key={chatDoc.path} className="chat-document-session" hidden={chatDoc.path !== activePath}>
+    <AIChat
+      document={chatDoc}
+      active={commentsVisible && rightMode === 'ai' && chatDoc.path === activePath}
+      dirty={buffers[chatDoc.path] !== undefined && buffers[chatDoc.path] !== chatDoc.content}
+      skillsRevision={skillsRevision}
+      reference={chatReferences[chatDoc.path]}
+      sessionRequest={chatSessionRequests[chatDoc.path]}
+      onSelectSession={selectChatSession}
+      onLocateComment={citation => locateComment(citation, chatDoc.path)}
+      onCurrentAnchor={() => readerRef.current?.currentAnchor() || null}
+      onManageSkills={() => setSkillsOpen(true)}
+      onExpand={context => { aiCommentIdRef.current = uid(); setAIContext(context); if (compact) setMobilePanel(null); }}
+      onSupplement={turn => setChatSupplement({ ...turn, context: { ...turn.context, version: chatDoc.version, sessionId: turn.sessionId } })}
+      pendingEdit={pendingEdits[chatDoc.path]}
+      onEditProposal={value => { setSource(false); setPendingEdits(previous => ({ ...previous, [value.path]: value })); }}
+      onApplyEdit={async () => { const pending = pendingEdits[chatDoc.path]; if (!pending) throw new Error('修改提案已失效，请重新生成'); await applyDocumentEdit(pending.preview); }}
+      onDiscardEdit={() => setPendingEdits(previous => { const next = { ...previous }; delete next[chatDoc.path]; return next; })}
+      onComment={turn => saveAIComment({ question: turn.question, answer: turn.answer, model: turn.model, complete: turn.status === 'done' }, turn.context, 'chat-' + turn.id)}
+      onLocate={anchor => { if (compact) setMobilePanel(null); if (!readerRef.current?.jump(anchor)) notify('引文在当前文档中无法定位，对话仍然保留'); }}
+    />
+  </div>) : <div className="chat-empty"><Sparkles size={26}/><h3>打开文档，开始对话</h3><button className="subtle-button" onClick={() => void open()}>打开 Markdown 文件</button></div> : undefined;
 
   return <div className={`app-shell ${focus ? 'focus-mode' : ''}`} onDragOver={e => { e.preventDefault(); if(overAIInput(e)){setDragging(false);return;} if (e.dataTransfer.types.includes('Files')) setDragging(true); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={e => { e.preventDefault(); setDragging(false); if(overAIInput(e)){window.dispatchEvent(new CustomEvent('folio-chat-files',{detail:{path:activePath,files:[...e.dataTransfer.files]}}));return;} if (!isDesktop && folio.openBrowserFiles) { void folio.openBrowserFiles([...e.dataTransfer.files]).then(result => accept(result)).catch(report); return; } const paths = [...e.dataTransfer.files].map(file => folio.pathForFile(file)).filter(Boolean); if (paths.length) void folio.openPaths(paths).then(result => accept(result)).catch(report); }}>
     <header className="titlebar" inert={blockingModal} aria-hidden={blockingModal || undefined}><div className="brand"><Logo size={25}/><span>Folio<span className="brand-chinese">墨读</span></span></div><div className="titlebar-main"><div className="titlebar-start"><IconButton label="显示或隐藏侧栏 ⌘\\" className={sidebarVisible ? 'is-active' : ''} aria-expanded={sidebarVisible} aria-controls="file-navigation" onClick={toggleSidebar}><PanelLeft size={18}/></IconButton><span className="toolbar-separator"/><span className="file-breadcrumb"><FolderOpen size={14}/><span>我的书库</span>{document && <><span className="breadcrumb-slash">/</span><span className="breadcrumb-current">{document.name}</span></>}</span></div><div className="toolbar-actions"><IconButton label="查找正文 ⌘F" onClick={() => setFindOpen(value => !value)} className={findOpen ? 'is-active' : ''}><Search size={17}/></IconButton><IconButton label="阅读设置 ⌘," onClick={() => setSettingsOpen(true)}><span className="type-icon">Aa</span></IconButton><IconButton label="添加书签" onClick={() => addBookmark()} disabled={!document || source}><Bookmark size={17}/></IconButton><IconButton label="专注阅读 ⌘⇧F" onClick={() => setFocus(value => !value)} className={focus ? 'is-active' : ''}><Focus size={17}/></IconButton><span className="toolbar-separator"/>{isCloud && <IconButton label="AI 对话" disabled={!document} className={commentsVisible && rightMode === 'ai' ? 'is-active' : ''} onClick={toggleAI}><Sparkles size={17}/></IconButton>}<button className={`comments-toggle ${commentsVisible && rightMode === 'comments' ? 'active' : ''}`} aria-expanded={commentsVisible} aria-controls="comments-panel" onClick={toggleComments}><MessageSquare size={15}/><span>旁注</span>{!!document?.state.comments.length && <span className="toolbar-count">{document.state.comments.length}</span>}</button><div className="more-menu-wrap"><IconButton ref={moreAnchorRef} label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}>{busy ? <Loader2 size={18} className="spin"/> : <Ellipsis size={19}/>}</IconButton><FloatingMenu open={moreOpen} anchorRef={moreAnchorRef} onClose={() => setMoreOpen(false)} label="更多操作" className="more-menu"><div className="menu-label">文档</div>{isCloud && <button disabled={!document} onClick={beginDocumentAsk}><Sparkles size={15}/>对全文提问</button>}<button onClick={() => { setSource(value => !value); setMoreOpen(false); }} disabled={!document}><Code2 size={15}/>{source ? '返回阅读' : '查看 / 编辑源文'}<kbd>⌘ E</kbd></button><button disabled={!document} onClick={() => { void saveAs(); setMoreOpen(false); }}><Save size={15}/>{isCloud ? '创建云端副本' : '另存为…'}</button><button disabled={!document} onClick={() => { if (document) void folio.reveal(document.path).catch(report); setMoreOpen(false); }}><FolderOpen size={15}/>{isCloud ? '下载 Markdown' : '在 Finder 中显示'}</button><hr/><div className="menu-label">导出与分享</div><button disabled={!document || busy} onClick={() => void exportDocument('pdf')}><Download size={15}/>导出 PDF<kbd>⌘ ⇧ E</kbd></button><button disabled={!document || busy} onClick={() => void exportDocument('html')}><FileCode2 size={15}/>导出 HTML</button><button disabled={!document || busy} onClick={() => void exportDocument('print')}><Printer size={15}/>打印文档<kbd>⌘ P</kbd></button><hr/><button disabled={!document || busy} onClick={() => void exportDocument('annotations')}><MessageSquare size={15}/>导出批注</button><button disabled={!document || busy} onClick={() => void importAnnotations()}><Upload size={15}/>导入批注</button><hr/><button onClick={() => { setShortcutsOpen(true); setMoreOpen(false); }}><Keyboard size={15}/>键盘快捷键<kbd>⌘ /</kbd></button></FloatingMenu></div></div></div></header>
@@ -513,7 +539,14 @@ export default function App() {
         {document && externalChanged[document.path] && <div className="external-change"><RotateCcw size={14}/><span>文件已在外部变更或被移动，当前修改已保留。</span><button onClick={() => requestAction({ kind: 'reload', path: document.path })}>重新载入</button><button onClick={() => void saveAs()}>另存为</button></div>}
         {document ? <>
           {source && <div className="source-heading"><span><Code2 size={14}/>Markdown 源文<span className="tiny-badge">UTF-8</span>{document.readonly && <span>使用指南只读</span>}</span><div>{dirty && <span className="unsaved-label">有未保存的修改</span>}<button className="subtle-button" onClick={() => void saveFile()} disabled={!dirty || document.readonly}><Save size={13}/>保存</button></div></div>}
-          <div className={`reader-container ${source ? 'reader-hidden' : ''}`}><Reader compact={compact} key={document.path} ref={readerRef} document={document} prefs={prefs} dark={dark} activeThread={activeThread} draft={draft} query={findOpen ? query : ''} caseSensitive={caseSensitive} matchIndex={matchIndex} onHeadings={onHeadings} onActiveHeading={setActiveHeading} onSelection={setSelection} selection={selection} onComment={beginComment} onAsk={beginAsk} onBookmark={addBookmark} onHighlight={addHighlight} onDeleteHighlight={deleteHighlight} onThread={chooseThread} onMissing={onMissing} onSearchCount={onSearchCount} onScroll={ratio => { if (Math.abs(document.state.scroll - ratio) > .0001) updateDocument(state => ({ ...state, scroll: ratio })); }} onLink={href => void onLink(href)} onToast={notify}/></div>
+          {pendingEdit && <div className="edit-review-bar" role="status">
+            <span><Sparkles size={14}/><strong>AI 修改待确认</strong> · {pendingEdit.preview.edits} 处 · <span className="diff-stat added">+{pendingEdit.preview.stats.added}</span> <span className="diff-stat removed">−{pendingEdit.preview.stats.removed}</span><small>{pendingEdit.preview.summary}</small></span>
+            <div>
+              <button type="button" className="subtle-button" onClick={() => setPendingEdits(previous => { if (!document) return previous; const next = { ...previous }; delete next[document.path]; return next; })}>撤销</button>
+              <button type="button" className="primary-button compact" disabled={document.readonly} onClick={() => void applyDocumentEdit(pendingEdit.preview).catch(error => notify(errorText(error)))}>保留修改</button>
+            </div>
+          </div>}
+          <div className={`reader-container ${source ? 'reader-hidden' : ''}`}><Reader compact={compact} key={document.path} ref={readerRef} document={document} preview={pendingEdit?.preview} prefs={prefs} dark={dark} activeThread={activeThread} draft={draft} query={findOpen ? query : ''} caseSensitive={caseSensitive} matchIndex={matchIndex} onHeadings={onHeadings} onActiveHeading={setActiveHeading} onSelection={setSelection} selection={selection} onComment={beginComment} onAsk={beginAsk} onBookmark={addBookmark} onHighlight={addHighlight} onDeleteHighlight={deleteHighlight} onThread={chooseThread} onMissing={onMissing} onSearchCount={onSearchCount} onScroll={ratio => { if (Math.abs(document.state.scroll - ratio) > .0001) updateDocument(state => ({ ...state, scroll: ratio })); }} onLink={href => void onLink(href)} onToast={notify}/></div>
           {source && <textarea className="source-editor" aria-label="Markdown 源文" spellCheck={false} readOnly={document.readonly} value={buffers[document.path] ?? document.content} onChange={e => editBuffer(document.path, document.version, e.target.value)} onKeyDown={e => { if (e.key === 'Tab' && !document.readonly) { e.preventDefault(); const field = e.currentTarget, start = field.selectionStart, end = field.selectionEnd, value = field.value.slice(0, start) + '  ' + field.value.slice(end); editBuffer(document.path, document.version, value); requestAnimationFrame(() => field.setSelectionRange(start + 2, start + 2)); } }}/>}
         </> : <div className="welcome-empty"><div className="welcome-symbol"><Logo size={56}/></div><span className="document-label">A LITTLE SPACE TO THINK</span><h1>翻开一页，慢慢读。</h1><p>打开一份 Markdown，把想法留在字里行间。</p><button className="primary-button" onClick={() => void open()}><FolderOpen size={16}/>打开 Markdown 文件<kbd>⌘ O</kbd></button><button className="welcome-guide" onClick={() => void guide()}>先逛逛使用指南<ArrowUpRight size={13}/></button><span className="drop-hint">也可以把文件拖到这里</span></div>}
         {focus && <button className="exit-focus" onClick={() => setFocus(false)}><Maximize2 size={13}/>退出专注<span>Esc</span></button>}
@@ -531,7 +564,6 @@ export default function App() {
     </nav>}
     {aiContext && <AskAI key={aiContext.path + aiContext.anchor.start + aiContext.scope} context={aiContext} readonly={docs.find(doc => doc.path === aiContext.path)?.readonly ?? true} dirty={!!docs.find(doc => doc.path === aiContext.path && buffers[doc.path] !== undefined && buffers[doc.path] !== doc.content)} onClose={() => setAIContext(null)} onComment={saveAIComment} onAppend={appendAIAnswer} onApply={applyAISupplement} onTurn={saveChatTurn}/>}
     {chatSupplement && <Modal title="结合全文整理补充" className="ai-modal" onClose={() => setChatSupplement(null)}><AISupplement key={chatSupplement.id} context={chatSupplement.context} result={{ question: chatSupplement.question, answer: chatSupplement.answer, model: chatSupplement.model, complete: chatSupplement.status === 'done' }} skillIds={chatSupplement.skillIds} model={chatSupplement.model} dirty={!!docs.find(doc => doc.path === chatSupplement.context.path && buffers[doc.path] !== undefined && buffers[doc.path] !== doc.content)} onApply={applyAISupplement} onBusy={() => {}}/></Modal>}
-    {chatEdit && <Modal title="AI 修改文档" className="ai-modal" onClose={() => setChatEdit(null)}><AIDocumentEdit key={chatEdit.context.path + chatEdit.instruction} context={chatEdit.context} instruction={chatEdit.instruction} history={chatEdit.history} skillIds={chatEdit.skillIds} model={chatEdit.model} dirty={!!docs.find(doc => doc.path === chatEdit.context.path && buffers[doc.path] !== undefined && buffers[doc.path] !== doc.content)} onApply={applyDocumentEdit} onBusy={() => {}}/></Modal>}
     {settingsOpen && <Settings prefs={prefs} onChange={changePrefs} onClose={() => setSettingsOpen(false)} onSkills={isCloud ? () => { setSettingsOpen(false); setSkillsOpen(true); } : undefined}/>}
     {skillsOpen && <Modal title="配置 AI Skill" className="ai-modal" onClose={() => setSkillsOpen(false)}><SkillsPanel onChange={() => setSkillsRevision(value => value + 1)}/></Modal>}
     {shortcutsOpen && <Modal title="让阅读顺手一点" onClose={() => setShortcutsOpen(false)} className="shortcuts-modal"><p className="modal-subtitle">常用操作，抬手可达。</p>{[['打开文件', '⌘ O'], ['查找正文', '⌘ F'], ['选中文字后评论', '⌘ ⇧ M'], ['专注阅读', '⌘ ⇧ F'], ['显示 / 隐藏侧栏', '⌘ \\'], ['显示 / 隐藏旁注', '⌘ ⇧ C'], ['查看 / 编辑源文', '⌘ E'], ['保存修改', '⌘ S'], ['另存为', '⌘ ⇧ S'], ['放大 / 缩小文字', '⌘ + / −'], ['恢复默认字号', '⌘ 0'], ['导出 PDF', '⌘ ⇧ E'], ['打印文档', '⌘ P'], ['阅读设置', '⌘ ,'], ['关闭标签页', '⌘ W']].map(([label, shortcut]) => <div className="shortcut-row" key={label}><span>{label}</span><kbd>{shortcut}</kbd></div>)}<p className="shortcut-footnote">选中文字可添加书签、复制。评论中使用 ⌘ Enter 发送。</p></Modal>}

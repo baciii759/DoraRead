@@ -16,5 +16,14 @@
         X-Content-Type-Options "nosniff"
         Referrer-Policy "same-origin"
     }
-    reverse_proxy 127.0.0.1:4387
+    @folio_release path /_folio/release /_folio/release/status
+    handle @folio_release {
+        request_body {
+            max_size 128MB
+        }
+        reverse_proxy 127.0.0.1:4388
+    }
+    handle {
+        reverse_proxy 127.0.0.1:4387
+    }
 }

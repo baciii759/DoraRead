@@ -1,0 +1,13 @@
+{
+  "listen": "127.0.0.1:4388",
+  "repository": "your-account/folio-reader",
+  "repositoryId": "123456789",
+  "audience": "folio-cvm",
+  "dataDirectory": "/var/lib/folio-deploy",
+  "releasesDirectory": "/opt/folio/releases",
+  "currentLink": "/opt/folio/current",
+  "backupDirectory": "/var/backups/folio",
+  "jwksProxyURL": "http://127.0.0.1:17890",
+  "appHealthURL": "http://127.0.0.1:4387/api/health",
+  "openaiHealthURL": "http://127.0.0.1:18790/health"
+}

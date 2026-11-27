@@ -14,6 +14,11 @@ type AgentRouteDecision struct {
 	Action string `json:"action"`
 }
 
+type AgentPendingEdit struct {
+	Instruction string `json:"instruction"`
+	Summary     string `json:"summary"`
+}
+
 const agentRouteInstructions = `你是 Folio 文档操作代理，只判断用户最新消息应该走哪条路径，不直接回答问题，也不执行编辑。
 
 可选动作只有：
@@ -21,6 +26,8 @@ const agentRouteInstructions = `你是 Folio 文档操作代理，只判断用�
 - edit：用户明确要求修改当前文档并希望结果保存到文档中，例如新增、删除、替换、改写、润色、优化、移动、重排、补充或更新标题、段落、章节和正文。
 
 结合最近对话理解“继续改”“把刚才那段删掉”“再短一点”等指代。仅当用户的最新意图是持久修改文档时选择 edit；如果主要是在咨询怎么做、请求示例或只想得到回答，选择 answer。无法确定时选择 answer，避免误改文档。
+
+如果 pendingEdit 存在，表示当前文档已有一份等待用户确认的修改提案。用户的新消息可能是在继续调整这份提案（选择 edit），也可能是在问一个与提案无关的问题（选择 answer），按最新消息的主要意图判断。
 
 严格输出指定 JSON，不要回答用户问题，不要输出解释。`
 
@@ -79,6 +86,14 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(400, "问题与选区请保持在允许长度内"))
 		return
 	}
+	if input.PendingEdit != nil {
+		input.PendingEdit.Instruction = strings.TrimSpace(input.PendingEdit.Instruction)
+		input.PendingEdit.Summary = strings.TrimSpace(input.PendingEdit.Summary)
+		if len(input.PendingEdit.Instruction) > 12000 || len(input.PendingEdit.Summary) > 2000 {
+			aiError(w, fail(400, "待确认的修改提案信息过长"))
+			return
+		}
+	}
 	historyBytes := 0
 	for _, turn := range input.History {
 		historyBytes += len(turn.Question) + len(turn.Answer)
@@ -123,6 +138,9 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 		"recentChat":      input.History,
 		"question":        input.Question,
 		"attachmentCount": len(input.AttachmentIDs),
+	}
+	if input.PendingEdit != nil {
+		data["pendingEdit"] = input.PendingEdit
 	}
 	var prompt bytes.Buffer
 	encoder := json.NewEncoder(&prompt)

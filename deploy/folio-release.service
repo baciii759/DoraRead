@@ -1,0 +1,24 @@
+[Unit]
+Description=Folio GitHub OIDC release receiver
+After=network-online.target folio-ai-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/var/lib/folio-deploy
+ExecStart=/opt/folio/bin/folio-release-agent -config /etc/folio/release.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=1900
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadOnlyDirectories=/var/lib/folio
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

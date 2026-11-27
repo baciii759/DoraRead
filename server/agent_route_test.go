@@ -58,6 +58,24 @@ func TestAgentRouteRejectsInvalidModelDecision(t *testing.T) {
 	}
 }
 
+func TestAgentRouteIncludesPendingEditContext(t *testing.T) {
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		prompt, _ := body["prompt"].(string)
+		if !strings.Contains(prompt, "pendingEdit") || !strings.Contains(prompt, "新增二级标题 MCP") || !strings.Contains(prompt, "把这一版再短一点") {
+			t.Error("pending edit context was not forwarded")
+		}
+		writeAgentRouteDecision(w, "edit")
+	})
+	input["question"] = "把这一版再短一点"
+	input["pendingEdit"] = Object{"instruction": "新增二级标题 MCP", "summary": "新增了 MCP 标题"}
+	result := call(t, s, "POST", "/api/ai/route", input, true)
+	if result.Code != 200 || !strings.Contains(result.Body.String(), `"action":"edit"`) {
+		t.Fatal(result.Code, result.Body.String())
+	}
+}
+
 func TestAgentRouteRequiresAuthenticationAndValidSelection(t *testing.T) {
 	calls := 0
 	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {

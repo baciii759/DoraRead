@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Expand, History, Loader2, MessageSquarePlus, Plus, Quote, RefreshCw, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
 import type { Anchor, ReaderDocument } from '../types';
 import { request } from '../cloud/bridge';
-import { streamAnswer, routeAgentQuestion, type AIContext, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type DocumentEditLaunch, type SupplementTurn } from '../cloud/ai';
+import { streamAnswer, streamDocumentEdit, routeAgentQuestion, type AIContext, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit, type SupplementTurn } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
 import { folio } from '../platform';
 import { IconButton, StyledSelect } from './UI';
 import ChatHistory from './ChatHistory';
 import ChatMedia from './ChatMedia';
 import ReasoningPanel from './ReasoningPanel';
+import AgentEditTurn, { type AgentEditState } from './AgentEditTurn';
 import { uploadChatFile, maxChatFileBytes } from '../cloud/chat-media';
 import { acknowledgeChatTurn, pendingChatTurns, saveChatTurn } from '../cloud/chat-storage';
 
@@ -20,7 +21,8 @@ interface Props {
   onLocateComment: (citation: CommentCitation) => void;
   onManageSkills: () => void; onExpand: (context: AIContext) => void;
   onSupplement: (turn: ChatTurn) => void; onComment: (turn: ChatTurn) => Promise<void>;
-  onEditDocument: (launch: DocumentEditLaunch) => void;
+  pendingEdit?: PendingDocumentEdit;
+  onEditProposal: (value: PendingDocumentEdit) => void; onApplyEdit: () => Promise<void>; onDiscardEdit: () => void;
   onLocate: (anchor: Anchor) => void;
   onCurrentAnchor: () => Anchor | null;
 }
@@ -76,7 +78,9 @@ function ChatConversation(props: ConversationProps) {
   const [actionError, setActionError] = useState('');
   const [copied, setCopied] = useState('');
   const [savingComment, setSavingComment] = useState('');
-  const [routing, setRouting] = useState(false);
+  const [routingTurn, setRoutingTurn] = useState('');
+  const [editStates, setEditStates] = useState<Record<string, AgentEditState>>({});
+  const editStatesRef = useRef(editStates); editStatesRef.current = editStates;
   const [storageError, setStorageError] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -86,7 +90,7 @@ function ChatConversation(props: ConversationProps) {
   const posting = useRef(new Set<string>());
   const sequence = useRef<number | null>(null);
   const generating = turns.some(turn => turn.status === 'generating');
-  const busy = generating || routing || !!savingComment;
+  const busy = generating || !!routingTurn || !!savingComment;
   const pending = turns.filter(turn => !turn.synced);
   const selectedDetail = catalog?.model_details?.[model];
   const reasoningOptions = selectedDetail?.reasoning_effort ?? [];
@@ -166,7 +170,7 @@ function ChatConversation(props: ConversationProps) {
     try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, pending, attachments, commentCitation: citation })); if(props.session.isDefault) localStorage.setItem('folio-chat-migrated:'+doc.path,'1'); localStorage.setItem('folio-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds})); setStorageError(false); }
     catch { setStorageError(true); }
   }, [question, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, turns, doc.path, attachments, citation, props.session.id]);
-  useEffect(()=>{props.onRetain(props.session.id,generating||routing||uploading||pending.length>0);},[generating,routing,uploading,pending.length,props.session.id,props.onRetain]);
+  useEffect(()=>{props.onRetain(props.session.id,generating||!!routingTurn||uploading||pending.length>0);},[generating,routingTurn,uploading,pending.length,props.session.id,props.onRetain]);
   useEffect(()=>{const receive=(event:Event)=>{const turn=(event as CustomEvent<ChatTurn>).detail;if(turn.context.path!==doc.path||turn.sessionId!==props.session.id)return;setTurns(current=>ordered([...new Map([...current,turn].map(item=>[item.id,item])).values()]));if(turn.synced)void request<ChatSession>('/api/ai/sessions/'+props.session.id).then(props.onSessionUpdate).catch(()=>{});};window.addEventListener('folio-chat-turn-saved',receive);window.addEventListener('folio-chat-turn-pending',receive);return()=>{window.removeEventListener('folio-chat-turn-saved',receive);window.removeEventListener('folio-chat-turn-pending',receive);};},[doc.path,props.session.id]);
   useEffect(() => {
     if (stickToBottom.current && props.active) { const scroller = scrollRef.current; if (scroller) scroller.scrollTop = scroller.scrollHeight; }
@@ -191,52 +195,87 @@ function ChatConversation(props: ConversationProps) {
     if (new TextEncoder().encode(selected.anchor.quote).length > 24000) { setError('选中文字较长，请缩小选区后提问'); return; }
     const instruction = question.trim() || '请分析附件：'+attachments.map(file=>file.name).join('、');
     const history = conversationHistory(turnsRef.current);
+    const activeEdit = props.pendingEdit && props.pendingEdit.path === doc.path ? props.pendingEdit : undefined;
     const active = new AbortController(); controller.current = active;
-    let turn: ChatTurn | undefined;
-    setRouting(true); setError(''); setActionError('');
+    let editing = false;
+    let turn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments, sessionId: props.session.id, answer: '', reasoning: '', model, skillIds: skillIds || [], status: 'generating', createdAt: Date.now(), synced: false };
+    const turnId = turn.id;
+    setRoutingTurn(turnId); setError(''); setActionError('');
+    stickToBottom.current = true; setQuestion(''); setAttachments([]);
+    setTurns(current => [...current, turn]);
     try {
-      const action = await routeAgentQuestion(selected, instruction, model, history, active.signal, attachments.map(file=>file.id));
+      const action = await routeAgentQuestion(selected, instruction, model, history, active.signal, attachments.map(file=>file.id), activeEdit ? { instruction: activeEdit.instruction, summary: activeEdit.preview.summary } : null);
       if (action === 'edit') {
-        if (attachments.length) { setError('文档修改暂不支持随消息发送附件，请移除附件后再修改文档'); return; }
-        if (doc.readonly) { setError('当前文档只读，请创建副本后再修改'); return; }
-        if (props.dirty) { setError('请先保存源文修改，再让 AI 修改文档'); return; }
-        props.onEditDocument({
-          context: { ...selected, version: doc.version },
-          instruction,
+        if (attachments.length) throw new Error('文档修改暂不支持随消息发送附件，请移除附件后再修改文档');
+        if (doc.readonly) throw new Error('当前文档只读，请创建副本后再修改');
+        if (props.dirty) throw new Error('请先保存源文修改，再让 AI 修改文档');
+        setRoutingTurn('');
+        editing = true;
+        const feedback = activeEdit ? [...activeEdit.feedback, instruction] : [];
+        const baseInstruction = activeEdit ? activeEdit.instruction : instruction;
+        setEditStates(current => ({ ...current, [turnId]: { steps: ['Agent 判断：需要修改文档'], generated: 0, error: '', status: 'generating' } }));
+        const preview = await streamDocumentEdit({
+          path: selected.path,
+          version: doc.version,
+          anchor: selected.anchor,
+          instruction: baseInstruction,
           history: history as SupplementTurn[],
-          skillIds: skillIds || [],
           model,
+          skillIds: skillIds || [],
+          previousContent: activeEdit?.preview.content || '',
+          previousSummary: activeEdit?.preview.summary || '',
+          feedback,
+        }, active.signal, event => {
+          if (event.type === 'reasoning') {
+            if (alive.current) setTurns(current => current.map(item => item.id === turnId ? { ...item, reasoning: ((item.reasoning || '') + event.text).slice(-24000) } : item));
+          }
+          if (!alive.current) return;
+          setEditStates(current => {
+            const state = current[turnId];
+            if (!state) return current;
+            const next = { ...state };
+            if (event.type === 'stage') next.steps = (next.steps[next.steps.length - 1] === event.text ? next.steps : [...next.steps, event.text]).slice(-12);
+            else if (event.type === 'progress') next.generated = event.generated;
+            return { ...current, [turnId]: next };
+          });
         });
-        setQuestion('');
-        setAttachments([]);
+        if (!alive.current) return;
+        if (active.signal.aborted) {
+          setEditStates(current => ({ ...current, [turnId]: { ...current[turnId], status: 'stopped' } }));
+          return;
+        }
+        setEditStates(current => ({ ...current, [turnId]: { ...current[turnId], status: 'done', preview } }));
+        props.onEditProposal({ turnId, path: preview.path, version: preview.version, instruction: baseInstruction, model, feedback, preview });
+        turn = { ...turn, status: 'done', answer: preview.summary };
         return;
       }
-      setRouting(false);
-      const initialTurn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments, sessionId: props.session.id, answer: '', reasoning: '', model, skillIds: skillIds || [], status: 'generating', createdAt: Date.now(), synced: false };
-      turn = initialTurn;
-      stickToBottom.current = true; setQuestion(''); setAttachments([]); setTurns(current => [...current, initialTurn]);
-      await streamAnswer(selected, initialTurn.question, model, reasoningEffort, history, active.signal, delta => {
-        if (!turn) return;
+      setRoutingTurn('');
+      await streamAnswer(selected, instruction, model, reasoningEffort, history, active.signal, delta => {
         const currentTurn = { ...turn, answer: turn.answer + delta };
         turn = currentTurn;
         if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
       }, text => {
-        if (!turn) return;
         const currentTurn = { ...turn, reasoning: ((turn.reasoning || '') + text).slice(-40000) };
         turn = currentTurn;
         if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
-      }, initialTurn.skillIds,initialTurn.attachments?.map(file=>file.id));
+      }, turn.skillIds, turn.attachments?.map(file => file.id));
       turn = { ...turn, status: 'done' };
-    } catch (error) {
-      if (turn) turn = { ...turn, status: active.signal.aborted ? 'stopped' : 'error' };
-      if (alive.current && !active.signal.aborted) setError((error as Error).message);
-    } finally {
-      if (alive.current) setRouting(false);
-      if (controller.current === active) controller.current = null;
-      if (turn) {
-        const completed = turn;
-        if (alive.current) { setTurns(current => current.map(item => item.id === completed.id ? completed : item)); void syncTurn(completed); } else { void saveChatTurn(completed).catch(()=>{}); }
+    } catch (caught) {
+      const aborted = active.signal.aborted;
+      turn = { ...turn, status: aborted ? 'stopped' : 'error' };
+      const editTurn = editing || !!editStatesRef.current[turnId];
+      if (alive.current && !aborted && !editTurn) setError((caught as Error).message);
+      if (editTurn) {
+        if (alive.current) setEditStates(current => {
+          const previous = current[turnId] || { steps: [], generated: 0, error: '', status: 'generating' as const };
+          return { ...current, [turnId]: { ...previous, status: aborted ? 'stopped' as const : 'error' as const, error: aborted ? '' : (caught as Error).message } };
+        });
       }
+    } finally {
+      if (alive.current) setRoutingTurn('');
+      if (controller.current === active) controller.current = null;
+      const completed = turn;
+      if (alive.current) { setTurns(current => current.map(item => item.id === completed.id ? completed : item)); void syncTurn(completed); } else { void saveChatTurn(completed).catch(()=>{}); }
     }
   }
 
@@ -246,12 +285,15 @@ function ChatConversation(props: ConversationProps) {
     <div className="chat-messages" ref={scrollRef} onScroll={event => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
       {hasMore && <button className="chat-load-more" onClick={() => { stickToBottom.current = false; const first = turns.find(turn => turn.synced); if (first) void loadHistory(first.id); }}>加载更早的对话</button>}
       {!turns.length && <div className="chat-empty"><Sparkles size={26}/><h3>边读边问</h3><p>选中正文后点击「提问」，引用这段文字继续聊；也可以直接结合全文提问。</p></div>}
-      {turns.map(turn => <section className="chat-turn" data-chat-turn={turn.id} key={turn.id}>
+      {turns.map(turn => { const edit = editStates[turn.id]; return <section className="chat-turn" data-chat-turn={turn.id} key={turn.id}>
         <div className="chat-question">{turn.context.commentCitation ? <button className="chat-turn-quote" onClick={()=>props.onLocateComment(turn.context.commentCitation!)} title="定位引用旁注"><Quote size={12}/><span>旁注 · {turn.context.commentCitation.author}：{turn.context.commentCitation.text}</span></button> : turn.context.scope === 'selection' && <button className="chat-turn-quote" onClick={() => props.onLocate(turn.context.anchor)} title="定位到引用文字"><Quote size={12}/><span>{turn.context.anchor.quote}</span></button>}<p>{turn.question}</p>{!!turn.attachments?.length&&<ChatMedia files={turn.attachments} onError={setActionError}/>}</div>
-        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><small title={modelOptionLabel(turn.model)}>{modelOptionLabel(turn.model)}</small></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/><Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>正在生成…</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
-          {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
+        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><small title={modelOptionLabel(turn.model)}>{modelOptionLabel(turn.model)}</small></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
+          {edit ? <AgentEditTurn state={edit} active={props.pendingEdit?.turnId === turn.id} onApply={async () => { await props.onApplyEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'applied' } })); }} onDiscard={() => { props.onDiscardEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'discarded' } })); }}/> : <>
+            <Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>{routingTurn === turn.id ? '正在判断意图…' : '正在回答当前问题…'}</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
+            {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
+          </>}
         </div>
-      </section>)}
+      </section>; })}
       {actionError && <p className="chat-error" role="alert">{actionError}</p>}
     </div>
     <form className="chat-composer" onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();}}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();event.stopPropagation();void addFiles([...event.dataTransfer.files]);}}} onSubmit={event => { event.preventDefault(); void ask(); }}>
@@ -264,8 +306,8 @@ function ChatConversation(props: ConversationProps) {
       {storageError && <p className="chat-error" role="alert">本机草稿空间不足，请复制尚未同步的回答。</p>}
       <div className="chat-input-shell">
         <textarea ref={inputRef} aria-label="AI 对话内容" rows={3} value={question} disabled={loading || !loaded} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={scope === 'selection' ? '针对引用的文字提问，或直接说“删除这段、替换为…”' : '提问，或直接说“新增二级标题…、删除…、替换…、重排…”'} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
-        <div className="chat-send-row chat-input-status" aria-live="polite">{routing ? <small>Agent 正在判断是回答还是修改文档…</small> : generating ? <small>正在回答当前问题</small> : uploading ? <small>正在上传附件</small> : !loaded ? <small>读取云端对话中</small> : pending.length ? <small>对话同步中</small> : null}</div>
-        <div className="chat-input-buttons">{routing || generating ? <button type="button" className="subtle-button" onClick={() => controller.current?.abort()}><Square size={13}/>{routing ? '停止判断' : '停止生成'}</button> : <button type="submit" className="primary-button compact" disabled={(!question.trim()&&!attachments.length) || busy || uploading || loading || !loaded || !catalog?.available}><Send size={14}/>发送</button>}</div>
+        <div className="chat-send-row chat-input-status" aria-live="polite">{routingTurn ? <small>Agent 正在判断是回答还是修改文档…</small> : generating ? <small>{turns.some(turn => turn.status === 'generating' && editStates[turn.id]) ? '正在修改文档' : '正在回答当前问题'}</small> : uploading ? <small>正在上传附件</small> : !loaded ? <small>读取云端对话中</small> : pending.length ? <small>对话同步中</small> : props.pendingEdit?.path === doc.path ? <small>有待确认的文档修改，输入即可继续调整或提问</small> : null}</div>
+        <div className="chat-input-buttons">{routingTurn || generating ? <button type="button" className="subtle-button" onClick={() => controller.current?.abort()}><Square size={13}/>{routingTurn ? '停止判断' : '停止生成'}</button> : <button type="submit" className="primary-button compact" disabled={(!question.trim()&&!attachments.length) || busy || uploading || loading || !loaded || !catalog?.available}><Send size={14}/>发送</button>}</div>
       </div>
     </form>
   </section>;

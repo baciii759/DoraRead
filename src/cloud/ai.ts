@@ -98,14 +98,16 @@ export interface DocumentEditLine {
 export interface DocumentEditHunk { lines: DocumentEditLine[] }
 export interface DocumentEditPreview {
   path: string; version: string; content: string; summary: string;
+  edits: number;
   hunks: DocumentEditHunk[]; stats: { added: number; removed: number };
 }
 export interface DocumentEditRequest {
   path: string; version: string; instruction: string; model: string; skillIds: string[]; anchor: Anchor;
   history: SupplementTurn[]; previousContent: string; previousSummary: string; feedback: string[];
 }
-export interface DocumentEditLaunch {
-  context: AIContext; instruction: string; history: SupplementTurn[]; skillIds: string[]; model: string;
+export interface PendingDocumentEdit {
+  turnId: string; path: string; version: string; instruction: string; model: string; feedback: string[];
+  preview: DocumentEditPreview;
 }
 export type DocumentEditStreamEvent =
   | { type: 'stage'; text: string }
@@ -158,7 +160,7 @@ export async function streamDocumentEdit(input: DocumentEditRequest, signal: Abo
 
 export type AgentRouteAction = 'answer' | 'edit';
 
-export async function routeAgentQuestion(context: AIContext, question: string, model: string, history: AITurn[], signal: AbortSignal, attachmentIds: string[] = []): Promise<AgentRouteAction> {
+export async function routeAgentQuestion(context: AIContext, question: string, model: string, history: AITurn[], signal: AbortSignal, attachmentIds: string[] = [], pendingEdit?: { instruction: string; summary: string } | null): Promise<AgentRouteAction> {
   const response = await fetch('/api/ai/route', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
@@ -171,6 +173,7 @@ export async function routeAgentQuestion(context: AIContext, question: string, m
       history,
       scope: context.scope || 'selection',
       attachmentIds,
+      ...(pendingEdit ? { pendingEdit } : {}),
     }),
   });
   if (!response.ok) {

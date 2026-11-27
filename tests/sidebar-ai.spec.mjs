@@ -27,6 +27,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
   const prompts = [], errors = []; let canceled = 0;
   const chat = target => target.locator('.chat-document-session:not([hidden]) .ai-chat');
   const openAI = target => target.getByRole('button', { name: 'AI 对话', exact: true }).click();
+  async function reloadPage() { await expect(page.locator('.statusbar')).toContainText('云端已保存'); await page.waitForLoadState('networkidle'); await page.reload(); }
   async function select(text) {
    if (engine.includes('mobile')) await page.locator('.mobile-navigation').getByRole('button', { name: '阅读', exact: true }).click();
    await page.evaluate(async text => {
@@ -43,7 +44,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
   test.beforeAll(async () => {
    directory = await mkdtemp(path.join(tmpdir(), 'folio-chat-'));
    upstream = createServer(async (req, res) => {
-    if (req.url === '/api/models') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ default_model: 'test-model', models: ['test-model', 'other-model'] })); return; }
+    if (req.url === '/api/models') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ default_model: 'test-model', models: ['test-model', 'other-model'], model_details: {'test-model':{label:'Fixture model',context_label:'1M',context_window:1048576,reasoning_effort:['low','high']}} })); return; }
     let body = ''; for await (const chunk of req) body += chunk;
     const input = JSON.parse(body); prompts.push(input); res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     if (input.format) {
@@ -56,7 +57,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
      res.write('event: delta\ndata: {"text":"尚未完成的回答。"}\n\n');
      const timer = setTimeout(() => res.end('event: done\ndata: {}\n\n'), 30000); res.on('close', () => { canceled++; clearTimeout(timer); }); return;
     }
-    res.end('event: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {}\n\n');
+    res.end('event: reasoning\ndata: {"text":"已核对相关上下文。"}\n\nevent: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {}\n\n');
    });
    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
    const initialized = spawnSync(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-folio' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
@@ -69,7 +70,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
    if (engine.includes('WebKit') && frozen) Object.defineProperty(Object.getPrototypeOf(page.locator('body')), '_apiName', { value: 'Locator' });
    await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-folio'); await page.getByRole('button', { name: '进入阅读空间' }).click(); await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
    const imported = await api(page, '/api/documents/import', 'POST', { name: '侧栏阅读.md', content: original }); docPath = imported.path;
-   await api(page, '/api/session', 'PUT', { paths: [docPath], active: docPath }); await api(page, '/api/prefs', 'PATCH', { theme: 'dark' }); await page.reload(); await expect(page.locator('.reader-container .markdown-body h1')).toHaveText('侧栏阅读');
+   await api(page, '/api/session', 'PUT', { paths: [docPath], active: docPath }); await api(page, '/api/prefs', 'PATCH', { theme: 'dark' }); await reloadPage(); await expect(page.locator('.reader-container .markdown-body h1')).toHaveText('侧栏阅读');
    const peerContext = await browser.newContext({ viewport: { width: 1480, height: 950 } }); await peerContext.addCookies(await context.cookies()); peer = await peerContext.newPage(); await peer.goto(origin);
   });
   test.afterAll(async () => {
@@ -96,7 +97,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
    await select(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(1); await ask('结合上一轮比较');
    expect(prompts.at(-1).prompt).toContain(quoteA); expect(prompts.at(-1).prompt).toContain(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(2);
    await openAI(peer); await expect(chat(peer).locator('.chat-turn')).toHaveCount(2);
-   await page.reload(); await openAI(page); await expect(chat(page).locator('.chat-turn')).toHaveCount(2); await expect(chat(page).getByRole('combobox', { name: '对话模型', exact: true })).toHaveValue('other-model');
+   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-turn')).toHaveCount(2); await expect(chat(page).getByRole('combobox', { name: '对话模型', exact: true })).toHaveValue('other-model');
    await page.screenshot({ path: info.outputPath('sidebar-conversation.png'), animations: 'disabled' });
    await api(page, '/api/documents/import', 'POST', { name: '另一份资料.md', content: '# 另一份资料\n\n另一份文档自己的正文。' });
    if (engine.includes('mobile')) { await page.locator('.mobile-navigation').getByRole('button', { name: '阅读', exact: true }).click(); await page.locator('.mobile-navigation').getByRole('button', { name: '书库', exact: true }).click(); }
@@ -143,6 +144,17 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
     }
    }
    expect(errors).toEqual([]);
+  });
+
+  test('preserves model metadata, reasoning effort and saved reasoning across reloads', async () => {
+   await reloadPage(); await openAI(page);
+   await chat(page).getByRole('combobox',{name:'对话模型'}).selectOption('test-model');
+   await expect(chat(page).getByRole('combobox',{name:'对话模型'})).toContainText('Fixture model · 1M');
+   await chat(page).getByRole('combobox',{name:'对话参考范围'}).selectOption('document');
+   await chat(page).getByRole('combobox',{name:'对话思考强度'}).selectOption('high'); await ask('验证模型兼容');
+   expect(prompts.at(-1).reasoning_effort).toBe('high'); await expect(chat(page).locator('.chat-reasoning').last()).toContainText('已核对相关上下文');
+   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-reasoning').last()).toContainText('已核对相关上下文');
+   await expect(chat(page).getByRole('combobox',{name:'对话思考强度'})).toHaveValue('high');
   });
  });
 }

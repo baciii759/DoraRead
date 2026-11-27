@@ -5,9 +5,11 @@ import DOMPurify from 'dompurify';
 import { captureSelection, findMatches, locateAnchor, makeAnchor, plainText, rangeForOffsets } from '../lib/anchors';
 import { renderMarkdown, wordCount } from '../lib/markdown';
 import type { Anchor, Heading, Preferences, ReaderDocument, ReaderHandle, SelectionInfo, Thread } from '../types';
+import type { DocumentEditPreview } from '../cloud/ai';
 
 interface Props {
   document: ReaderDocument; prefs: Preferences; activeThread: string | null; draft: Anchor | null;
+  preview?: DocumentEditPreview;
   query: string; caseSensitive: boolean; matchIndex: number; dark: boolean;
   onHeadings: (headings: Heading[]) => void; onActiveHeading: (id: string) => void;
   onSelection: (value: SelectionInfo | null) => void; selection: SelectionInfo | null;
@@ -31,8 +33,8 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   const scrollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoringRef = useRef(false);
   const propsRef = useRef(props); propsRef.current = props;
-  const rendered = useMemo(() => renderMarkdown(props.document.content, props.document.assetBase), [props.document.content, props.document.assetBase]);
-  const words = useMemo(() => wordCount(props.document.content), [props.document.content]);
+  const rendered = useMemo(() => renderMarkdown(props.preview?.content ?? props.document.content, props.document.assetBase), [props.document.content, props.preview?.content, props.document.assetBase]);
+  const words = useMemo(() => wordCount(props.preview?.content ?? props.document.content), [props.document.content, props.preview?.content]);
 
   const scrollRange = useCallback((range: Range, smooth = true) => {
     restoringRef.current = false;
@@ -157,9 +159,43 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     return () => { cancelled = true; clearTimeout(restoreTimer); resize.disconnect(); scroller?.removeEventListener('wheel', onInteract); scroller?.removeEventListener('pointerdown', onInteract); };
   }, [rendered]);
 
+  const previewContent = props.preview?.content;
+  const previewVersion = props.preview?.version;
+  const markedPreview = useRef('');
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const key = previewContent ? [previewVersion, propsRef.current.preview?.summary, previewContent.length, previewContent.slice(-60)].join('|') : '';
+    if (markedPreview.current === key) return;
+    markedPreview.current = key;
+    root.querySelectorAll<HTMLElement>('.ai-edit-changed').forEach(element => element.classList.remove('ai-edit-changed'));
+    if (!previewContent) return;
+    // Compare rendered blocks against the saved version so only new or rewritten
+    // blocks are highlighted, without depending on Markdown offsets.
+    const baseline = globalThis.document.createElement('div');
+    baseline.innerHTML = renderMarkdown(propsRef.current.document.content, propsRef.current.document.assetBase).html;
+    const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,td,th';
+    const known = new Set([...baseline.querySelectorAll(selector)].map(element => (element.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean));
+    let first: HTMLElement | null = null;
+    root.querySelectorAll<HTMLElement>(selector).forEach(element => {
+      const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text || known.has(text) || element.closest('.ai-edit-changed')) return;
+      element.classList.add('ai-edit-changed');
+      first ||= element;
+    });
+    if (first) requestAnimationFrame(() => first?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [rendered, previewContent, previewVersion]);
+
   useLayoutEffect(() => {
     const root = rootRef.current, paper = paperRef.current;
     if (!root || !paper) return;
+    if (propsRef.current.preview) {
+      if ('highlights' in CSS) ['folio-comments', 'folio-active', 'folio-resolved', 'folio-bookmarks', 'folio-highlights'].forEach(name => CSS.highlights.delete(name));
+      propsRef.current.onMissing([]);
+      propsRef.current.onSelection(null);
+      setMarkers(previous => previous.length ? [] : previous);
+      return;
+    }
     const text = plainText(root), normal: Range[] = [], active: Range[] = [], resolved: Range[] = [], bookmarks: Range[] = [], highlights: Range[] = [];
     const nextMarkers: { id: string; top: number; resolved: boolean }[] = [], missing: string[] = [];
     for (const thread of props.document.state.comments) {
@@ -187,7 +223,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     }
     setMarkers(previous => JSON.stringify(previous) === JSON.stringify(nextMarkers) ? previous : nextMarkers);
     propsRef.current.onMissing(missing);
-  }, [props.document.state.comments, props.document.state.bookmarks, props.document.state.highlights, props.activeThread, props.draft, revision, rendered, props.prefs.fontSize, props.prefs.contentWidth, props.prefs.lineHeight, props.prefs.fontFamily]);
+  }, [props.document.state.comments, props.document.state.bookmarks, props.document.state.highlights, props.activeThread, props.draft, revision, rendered, props.preview?.version, props.prefs.fontSize, props.prefs.contentWidth, props.prefs.lineHeight, props.prefs.fontFamily]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -206,6 +242,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   }, [props.matchIndex, props.query, props.caseSensitive, revision, scrollRange]);
   useEffect(() => {
     function selectionChange() {
+      if (propsRef.current.preview) { propsRef.current.onSelection(null); return; }
       const next = capture();
       if (next) setHighlightMenu(null);
       propsRef.current.onSelection(next);
@@ -216,6 +253,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
   useEffect(() => () => { if (scrollTimer.current) clearTimeout(scrollTimer.current); }, []);
 
   function onClick(event: React.MouseEvent) {
+    if (propsRef.current.preview) return;
     const target = event.target as HTMLElement;
     const copy = target.closest('[data-copy-code]');
     if (copy) { const code = copy.closest('.code-block')?.querySelector('code')?.textContent; if (code) void folio.copy(code).then(() => props.onToast('代码已复制')); return; }
@@ -256,7 +294,7 @@ const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
     if (scrollTimer.current) clearTimeout(scrollTimer.current);
     scrollTimer.current = setTimeout(() => { propsRef.current.onScroll(container.scrollTop / Math.max(1, container.scrollHeight - container.clientHeight)); }, 240);
   }}>
-    <div className="reading-paper" ref={paperRef} style={{ maxWidth: props.prefs.contentWidth + 100 }}>
+    <div className={`reading-paper${props.preview ? ' edit-previewing' : ''}`} ref={paperRef} style={{ maxWidth: props.prefs.contentWidth + 100 }}>
       <div className="document-eyebrow"><span className="document-label">MARKDOWN · 阅读空间</span><span>{new Intl.NumberFormat('zh-CN').format(words)} 字<span className="meta-dot">·</span>约 {Math.max(1, Math.ceil(words / 420))} 分钟</span></div>
       <article ref={rootRef} className={`markdown-body font-${props.prefs.fontFamily} ${props.prefs.showLineNumbers ? 'with-line-numbers' : ''}`} style={{ fontSize: props.prefs.fontSize, lineHeight: props.prefs.lineHeight }} onClick={onClick} dangerouslySetInnerHTML={{ __html: rendered.html }}/>
       <div className="document-end"><span/><span>读到这里，也是一种抵达。</span><span/></div>
