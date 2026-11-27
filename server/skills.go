@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,20 @@ type AISkill struct {
 }
 
 func (s *Server) skills() ([]AISkill, error) {
+	return s.skillsContext(context.Background())
+}
+
+func (s *Server) skillsContext(ctx context.Context) ([]AISkill, error) {
+	if s.dora != nil {
+		items, err := s.dora.AISkills(ctx, false)
+		if err == nil {
+			return items, nil
+		}
+	}
+	return s.localSkills()
+}
+
+func (s *Server) localSkills() ([]AISkill, error) {
 	rows, err := s.db.Query("SELECT metadata FROM ai_skills")
 	if err != nil {
 		return nil, err
@@ -47,6 +62,16 @@ func (s *Server) skills() ([]AISkill, error) {
 }
 
 func (s *Server) skill(id string) (AISkill, error) {
+	return s.skillContext(context.Background(), id)
+}
+
+func (s *Server) skillContext(ctx context.Context, id string) (AISkill, error) {
+	if s.dora != nil {
+		item, err := s.dora.GetSkill(ctx, id)
+		if err == nil {
+			return doraSkillToAI(item), nil
+		}
+	}
 	var metadata string
 	err := s.db.QueryRow("SELECT metadata FROM ai_skills WHERE id=?", id).Scan(&metadata)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -60,7 +85,7 @@ func (s *Server) skill(id string) (AISkill, error) {
 	return item, err
 }
 
-func (s *Server) skillInstructions(ids []string) (string, error) {
+func (s *Server) skillInstructions(ctx context.Context, ids []string) (string, error) {
 	if len(ids) > 8 {
 		return "", fail(400, "每次最多使用 8 个 Skill")
 	}
@@ -71,7 +96,7 @@ func (s *Server) skillInstructions(ids []string) (string, error) {
 			continue
 		}
 		seen[id] = true
-		item, err := s.skill(id)
+		item, err := s.skillContext(ctx, id)
 		if err != nil {
 			return "", err
 		}
@@ -84,8 +109,10 @@ func (s *Server) skillInstructions(ids []string) (string, error) {
 }
 
 func (s *Server) serveSkills(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.dora == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
 	value, err := s.skillsAPI(w, r)
 	if err != nil {
 		code := 500
@@ -106,18 +133,38 @@ func (s *Server) skillsAPI(w http.ResponseWriter, r *http.Request) (any, error) 
 	id := strings.TrimPrefix(r.URL.Path, base+"/")
 	collection := r.URL.Path == base
 	if collection && r.Method == "GET" {
-		items, err := s.skills()
+		items, err := s.skillsContext(r.Context())
 		return Object{"skills": items}, err
 	}
 	if collection && r.Method != "POST" || !collection && r.Method != "PUT" && r.Method != "DELETE" {
 		return nil, fail(405, "请求方法不支持")
 	}
-	if !collection && !hexLength(id, 16) {
+	if !collection && s.dora == nil && !hexLength(id, 16) {
 		return nil, fail(404, "Skill 不存在")
 	}
 	var input AISkill
 	if err := decodeBody(w, r, &input); err != nil {
 		return nil, err
+	}
+	if r.Method != http.MethodDelete {
+		input.Name = strings.TrimSpace(input.Name)
+		input.Instructions = strings.TrimSpace(input.Instructions)
+		if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.ContainsAny(input.Name, "\r\n") {
+			return nil, fail(400, "请填写 80 字以内的 Skill 名称")
+		}
+		if input.Instructions == "" || len(input.Instructions) > 32000 {
+			return nil, fail(400, "Skill 规则不能为空，且不能超过 32 KB")
+		}
+	}
+	if s.dora != nil {
+		switch {
+		case collection:
+			return s.dora.CreateSkill(r.Context(), input)
+		case r.Method == http.MethodPut:
+			return s.dora.UpdateSkill(r.Context(), id, input)
+		default:
+			return Object{"ok": true}, s.dora.DeleteSkill(r.Context(), id, input.Version)
+		}
 	}
 	if !collection {
 		current, err := s.skill(id)
@@ -140,14 +187,6 @@ func (s *Server) skillsAPI(w http.ResponseWriter, r *http.Request) (any, error) 
 			return nil, fail(400, "最多保存 40 个 Skill，请先整理已有配置")
 		}
 		id = randomToken(16)
-	}
-	input.Name = strings.TrimSpace(input.Name)
-	input.Instructions = strings.TrimSpace(input.Instructions)
-	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.ContainsAny(input.Name, "\r\n") {
-		return nil, fail(400, "请填写 80 字以内的 Skill 名称")
-	}
-	if input.Instructions == "" || len(input.Instructions) > 32000 {
-		return nil, fail(400, "Skill 规则不能为空，且不能超过 32 KB")
 	}
 	item := AISkill{ID: id, Name: input.Name, Instructions: input.Instructions, Enabled: input.Enabled, ModifiedAt: now()}
 	fingerprint, err := json.Marshal(Object{"id": item.ID, "name": item.Name, "instructions": item.Instructions, "enabled": item.Enabled})

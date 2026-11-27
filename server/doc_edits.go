@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/baciii759/DoraEval/sdk/go/doraeval"
 )
 
 const (
@@ -544,10 +546,11 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	trace := s.startAITrace("FolioDocumentEdit", input.Instruction, "")
+	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read editable document", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	var source []byte
-	var skills string
 	if err == nil && doc.Version != input.Version {
 		err = fail(409, "原文已更新，请重新发起修改")
 	}
@@ -557,15 +560,28 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		source, err = s.contents(doc)
 	}
-	if err == nil {
-		skills, err = s.skillInstructions(input.SkillIDs)
-	}
 	s.mu.Unlock()
+	if err == nil {
+		documentSpan.End(fmt.Sprintf("%d bytes", len(source)), nil)
+	} else {
+		documentSpan.End("", err)
+	}
 	if err != nil {
+		trace.finish("", err)
 		aiError(w, err)
 		return
 	}
+	skillSpan := trace.startSpan(doraeval.SpanRetriever, "load selected skills", strings.Join(input.SkillIDs, ","))
+	skills, err := s.skillInstructions(r.Context(), input.SkillIDs)
+	if err != nil {
+		skillSpan.End("", err)
+		trace.finish("", err)
+		aiError(w, err)
+		return
+	}
+	skillSpan.End(fmt.Sprintf("%d bytes", len(skills)), nil)
 	if len(source) > maxAIContextBytes {
+		trace.finish("", fail(413, "文档超过 512 KB，暂不能由 AI 修改"))
 		aiError(w, fail(413, "文档超过 512 KB，暂不能由 AI 修改"))
 		return
 	}
@@ -574,10 +590,12 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		draft = input.PreviousContent
 	}
 	if len(draft) > maxDocumentEditBytes {
+		trace.finish("", fail(413, "当前修改稿过长，无法继续修改"))
 		aiError(w, fail(413, "当前修改稿过长，无法继续修改"))
 		return
 	}
 	if err := s.checkAIModel(r.Context(), input.Model, ""); err != nil {
+		trace.finish("", err)
 		aiError(w, err)
 		return
 	}
@@ -585,6 +603,7 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 	case s.ai.slots <- struct{}{}:
 		defer func() { <-s.ai.slots }()
 	default:
+		trace.finish("", fail(429, "已有生成任务正在运行，请稍后再试"))
 		aiError(w, fail(429, "已有生成任务正在运行，请稍后再试"))
 		return
 	}
@@ -592,7 +611,7 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 	history := documentEditHistory(input.History)
 	data := documentEditPromptData(input, draft, history)
 	basePrompt := "请编辑以下文档。documentContent 是当前完整草稿，instruction 是初始要求，feedback 是之后的逐轮修改要求。只输出最小编辑补丁：\n" + string(data)
-	instructions := skills + "\n\n" + documentEditInstructions + "\n\n" + documentEditValidationRules
+	instructions := s.promptFor(r.Context(), doraPromptEdit, trace) + "\n\n" + skills
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	controller := http.NewResponseController(w)
@@ -601,6 +620,7 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		return supplementEvent(w, controller, event, value)
 	}
 	failEdit := func(err error) {
+		trace.finish("", err)
 		if !input.Stream {
 			aiError(w, err)
 			return
@@ -638,8 +658,14 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		if attempt > 1 {
 			prompt += documentEditCorrectionPrompt(lastIssues)
 		}
+		llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prompt)
+		if llmSpan != nil && llmSpan.span != nil {
+			llmSpan.span.Model = input.Model
+			llmSpan.span.Provider = "openai-compatible"
+		}
 		response, err := s.ai.stream(ctx, input.Model, prompt, instructions, documentEditFormat())
 		if err != nil {
+			llmSpan.End("", err)
 			failEdit(err)
 			return
 		}
@@ -663,8 +689,17 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 				return send("progress", Object{"generated": progress.Generated})
 			}
 		}
-		result, collectErr := collectAIJSONLimited(response.Body, observe, maxDocumentEditJSONBytes)
+		var captured captureObserver
+		combinedObserve := func(progress supplementProgress) error {
+			_ = captured.Observe(progress)
+			if observe != nil {
+				return observe(progress)
+			}
+			return nil
+		}
+		result, collectErr := collectAIJSONLimited(response.Body, combinedObserve, maxDocumentEditJSONBytes)
 		_ = response.Body.Close()
+		llmSpan.End(captured.output.String(), collectErr)
 		if collectErr != nil {
 			if ctx.Err() != nil {
 				failEdit(fail(504, "文档修改超时，请缩小修改范围后重试"))
@@ -735,8 +770,10 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Stream {
 		_ = send("done", preview)
+		trace.finish(preview.Summary, nil)
 		return
 	}
+	trace.finish(preview.Summary, nil)
 	jsonResponse(w, 200, preview)
 }
 
