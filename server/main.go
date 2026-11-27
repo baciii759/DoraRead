@@ -87,8 +87,12 @@ type apiError struct {
 
 func (e apiError) Error() string       { return e.Message }
 func fail(code int, text string) error { return apiError{code, text} }
-func now() int64                       { return time.Now().UnixMilli() }
-func digest(content []byte) string     { h := sha256.Sum256(content); return hex.EncodeToString(h[:]) }
+
+var appVersion = "dev"
+var buildCommit = "dev"
+
+func now() int64                   { return time.Now().UnixMilli() }
+func digest(content []byte) string { h := sha256.Sum256(content); return hex.EncodeToString(h[:]) }
 func randomToken(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
@@ -248,7 +252,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if r.URL.Path == "/api/health" {
-			jsonResponse(w, 200, Object{"ok": true, "version": "2.3.0", "storage": "sqlite"})
+			jsonResponse(w, 200, Object{"ok": true, "version": appVersion, "commit": buildCommit, "storage": "sqlite"})
 			return
 		}
 		if r.URL.Path == "/api/login" {

@@ -52,7 +52,7 @@ ZIP 文件上限为 5 MB，解压后合计不超过 2 MB、最多 128 个条目�
 
 「提问时默认选中」决定新提问窗口的初始选择，每次可选择最多 8 个 Skill，总规则不超过 64 KB。规则通过 Responses API 的 `instructions` 传递，提问与文档内容作为参考资料单独发送。全文提问与补充整理支持 512 KB 以内的文档；补充预览只生成新增片段，由应用按标题位置插入，确认后使用原有版本校验保存。
 
-调用复用 `integrations/openai-stream-service/` 中的 Responses API 流式实现和模型目录，源码随仓库提供。当前 CVM 无法直连 OpenAI，通过 SSH 加密连接调用这台 Mac 上的本地服务。API Key 仍保存在 Mac 的既有配置中，不进入浏览器、安装包或 CVM。AI 功能需要这台 Mac 在线；文件与评论服务独立运行在 CVM。
+OpenAI 由 `integrations/openai-cvm-service/` 中的 CVM 服务调用 Responses API，DeepSeek 继续通过已有网关处理。密钥和订阅配置保存在 CVM 私有目录，不进入浏览器、安装包或 Git。两种 API 均可在 Mac 关闭后继续使用。
 
 ## 功能
 
@@ -154,7 +154,17 @@ journalctl -u folio-caddy -n 80 --no-pager
 curl -fsS "${FOLIO_ORIGIN}/api/health"
 ```
 
-服务端跨平台构建不依赖远端 Node.js 或 glibc 更新：
+### 主干自动发布
+
+更新完成并通过相关检查后，通过 PR 自动合入 `main`。主干新提交触发 `.github/workflows/release.yml`：检查、构建网页和 Linux 二进制，再通过短期 GitHub OIDC 身份部署到 CVM。每次发布使用独立版本号和提交号，部署后同时检查资料库服务、OpenAI 服务和网页文件的构建提交。
+
+服务器地址保存在 Actions 的 `FOLIO_DEPLOY_HOST` 加密配置中。构建包不包含账号、密钥、订阅、用户文档或数据库。接收服务只接受本仓库主干的指定工作流；发布前备份整个资料目录，失败时回滚代码，保留当前数据库。
+
+安装、信任配置、回执和恢复方式见 [主干自动发布说明](integrations/cvm-release-agent/README.md)。发布状态可在仓库 Actions 中查看，成功版本记录在 CVM 的 `/var/lib/folio-deploy/current.json`。项目交付约定见 [AGENTS.md](AGENTS.md)。
+
+### 手工应急更新
+
+常规更新使用主干发布流程。手工跨平台构建不依赖远端 Node.js 或 glibc 更新：
 
 ```bash
 cd server

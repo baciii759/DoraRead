@@ -33,6 +33,9 @@ type Service struct {
 	cacheOrder  []string
 }
 
+var appVersion = "dev"
+var buildCommit = "dev"
+
 func newService(config Config, key string, client *http.Client) *Service {
 	models := []string{config.DefaultModel}
 	seen := map[string]bool{config.DefaultModel: true}
@@ -135,7 +138,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/health" {
-		jsonResponse(w, 200, map[string]any{"status": "ok", "provider": "openai", "model": s.config.DefaultModel, "transcription_model": s.config.TranscriptionModel, "active_requests": s.active.Load()})
+		jsonResponse(w, 200, map[string]any{"status": "ok", "version": appVersion, "commit": buildCommit, "provider": "openai", "model": s.config.DefaultModel, "transcription_model": s.config.TranscriptionModel, "active_requests": s.active.Load()})
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/api/models" {
