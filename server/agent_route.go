@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/http"
-	"strings"
 	"time"
 
 	"github.com/baciii759/DoraEval/sdk/go/doraeval"
@@ -66,51 +64,10 @@ func decodeAgentRouteDecision(value []byte) (string, error) {
 	return decision.Action, nil
 }
 
-func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		aiError(w, fail(405, "请求方法不支持"))
-		return
-	}
-	var input AIInput
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&input); err != nil {
-		aiError(w, fail(400, "Agent 请求无效或过长"))
-		return
-	}
-	input.Question = strings.TrimSpace(input.Question)
-	if input.Scope == "" {
-		input.Scope = "selection"
-	}
-	if input.Scope != "selection" && input.Scope != "document" {
-		aiError(w, fail(400, "请选择有效的提问范围"))
-		return
-	}
-	if input.Question == "" || len(input.Question) > 12000 || len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 || len(input.History) > 8 {
-		aiError(w, fail(400, "问题与选区请保持在允许长度内"))
-		return
-	}
-	if input.PendingEdit != nil {
-		input.PendingEdit.Instruction = strings.TrimSpace(input.PendingEdit.Instruction)
-		input.PendingEdit.Summary = strings.TrimSpace(input.PendingEdit.Summary)
-		if len(input.PendingEdit.Instruction) > 12000 || len(input.PendingEdit.Summary) > 2000 {
-			aiError(w, fail(400, "待确认的修改提案信息过长"))
-			return
-		}
-	}
-	historyBytes := 0
-	for _, turn := range input.History {
-		historyBytes += len(turn.Question) + len(turn.Answer)
-	}
-	if historyBytes > 60000 {
-		aiError(w, fail(400, "最近对话过长，请开始新的会话"))
-		return
-	}
-
-	trace := s.startAITrace("FolioAgentRoute", input.Question, input.SessionID)
-	failTrace := func(err error) {
-		trace.finish("", err)
-		aiError(w, err)
-	}
-	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document context", input.Path)
+// decideAgentRoute is the model-backed route_question Tool used by the main
+// Agent loop. It records a TOOL Span inside the caller's trace and never starts
+// or flushes a trace of its own.
+func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AIInput) (string, error) {
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	title := ""
@@ -121,27 +78,12 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
-	if err == nil {
-		documentSpan.End(title, nil)
-	} else {
-		documentSpan.End("", err)
-	}
 	if err != nil {
-		failTrace(err)
-		return
+		return "", err
 	}
-	if err := s.checkAIModel(r.Context(), input.Model, ""); err != nil {
-		failTrace(err)
-		return
+	if err := s.checkAIModel(ctx, input.Model, ""); err != nil {
+		return "", err
 	}
-	select {
-	case s.ai.slots <- struct{}{}:
-		defer func() { <-s.ai.slots }()
-	default:
-		failTrace(fail(429, "已有生成任务正在运行，请稍后再试"))
-		return
-	}
-
 	data := Object{
 		"documentTitle":   title,
 		"scope":           input.Scope,
@@ -160,34 +102,34 @@ func (s *Server) serveAgentRoute(w http.ResponseWriter, r *http.Request) {
 	encoder.SetEscapeHTML(false)
 	_ = encoder.Encode(data)
 
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	routePrompt := "判断以下 Agent 请求应走 answer 还是 edit：\n" + prompt.String()
-	instructions := s.promptFor(ctx, doraPromptRoute, trace)
-	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, routePrompt)
-	if llmSpan != nil && llmSpan.span != nil {
-		llmSpan.span.Model = input.Model
-		llmSpan.span.Provider = "openai-compatible"
+	span := trace.startSpan(doraeval.SpanTool, "route_question", input.Question)
+	if span != nil && span.span != nil {
+		span.span.Model = input.Model
+		span.span.Provider = "openai-compatible"
+		if s.dora != nil {
+			span.span.Attributes["agent.route.prompt"] = s.dora.promptSlugs[doraPromptRoute]
+		}
 	}
+	instructions := s.promptFor(ctx, doraPromptRoute, nil)
 	response, err := s.ai.stream(ctx, input.Model, routePrompt, instructions, agentRouteFormat())
 	if err != nil {
-		llmSpan.End("", err)
-		failTrace(err)
-		return
+		span.End("", err)
+		return "", err
 	}
 	defer response.Body.Close()
 	var captured captureObserver
 	value, err := collectAIJSONLimited(response.Body, captured.Observe, 4096)
-	llmSpan.End(captured.output.String(), err)
 	if err != nil {
-		failTrace(err)
-		return
+		span.End("", err)
+		return "", err
 	}
 	action, err := decodeAgentRouteDecision(value)
+	span.End(string(value), err)
 	if err != nil {
-		failTrace(err)
-		return
+		return "", err
 	}
-	trace.finish(action, nil)
-	jsonResponse(w, 200, Object{"action": action})
+	return action, nil
 }

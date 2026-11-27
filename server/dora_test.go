@@ -291,22 +291,92 @@ func TestDoraBootstrapCreatesMissingPromptsAndMigratesLocalSkills(t *testing.T) 
 	}
 }
 
-func TestDoraPromptAndTraceCoverRouteEditAndSupplement(t *testing.T) {
+func TestAgentRouteIsToolSpanInExecutionTrace(t *testing.T) {
+	tests := []struct {
+		name        string
+		action      string
+		llmOutput   string
+		traceOutput string
+	}{
+		{
+			name:        "answer",
+			action:      "answer",
+			llmOutput:   "DoraEval traced answer",
+			traceOutput: "DoraEval traced answer",
+		},
+		{
+			name:        "edit",
+			action:      "edit",
+			traceOutput: "新增标题",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newDoraFixture()
+			dora := httptest.NewServer(fixture)
+			defer dora.Close()
+			s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+				var body Object
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				format, _ := body["format"].(map[string]any)
+				formatName, _ := format["name"].(string)
+				switch formatName {
+				case "agent_route":
+					writeAgentRouteDecision(w, test.action)
+				case "document_edit":
+					writeDocumentEditPlan(w, DocumentEditPlan{
+						Summary: "新增标题",
+						Edits:   []DocumentEditOperation{{Op: "insert_after", Find: "# Title", Content: "\n\n## 新增"}},
+					})
+				default:
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"DoraEval traced answer\"}\n\nevent: done\ndata: {}\n\n")
+				}
+			})
+			s.dora = doraServiceForTest(t, dora)
+			input["question"] = "请处理这个请求"
+			result := call(t, s, "POST", "/api/ai/agent", input, true)
+			if result.Code != http.StatusOK {
+				t.Fatal(result.Code, result.Body.String())
+			}
+			if !strings.Contains(result.Body.String(), `event: route`) || !strings.Contains(result.Body.String(), `"action":"`+test.action+`"`) {
+				t.Fatalf("missing route event: %s", result.Body.String())
+			}
+			fixture.mu.Lock()
+			if len(fixture.traces) != 1 {
+				t.Fatalf("expected one execution trace, got %d", len(fixture.traces))
+			}
+			payload := fixture.traces[0]
+			fixture.mu.Unlock()
+			kinds, outputs := traceSpanKinds(t, payload)
+			if kinds["FolioReaderAgent"] != "AGENT" || kinds["route_question"] != "TOOL" {
+				t.Fatalf("route was not recorded as a tool in the agent trace: %#v", kinds)
+			}
+			if outputs["route_question"] != `{"action":"`+test.action+`"}` {
+				t.Fatalf("route tool output was not preserved: %#v", outputs)
+			}
+			if outputs["FolioReaderAgent"] != test.traceOutput {
+				t.Fatalf("agent trace output was not preserved: %#v", outputs)
+			}
+			if test.llmOutput != "" && outputs["chat test-model"] != test.llmOutput {
+				t.Fatalf("execution LLM output was not preserved: %#v", outputs)
+			}
+			for _, name := range []string{"FolioReaderAsk", "FolioDocumentEdit", "FolioAgentRoute"} {
+				if _, exists := kinds[name]; exists {
+					t.Fatalf("agent execution leaked a separate %s trace", name)
+				}
+			}
+		})
+	}
+}
+
+func TestDoraPromptAndTraceCoverEditAndSupplement(t *testing.T) {
 	tests := []struct {
 		name    string
 		prompt  string
 		root    string
 		request func(*testing.T, *Server, Object) *httptest.ResponseRecorder
 	}{
-		{
-			name:   "route",
-			prompt: "DORA_ROUTE_SYSTEM",
-			root:   "FolioAgentRoute",
-			request: func(t *testing.T, s *Server, input Object) *httptest.ResponseRecorder {
-				input["question"] = "帮我新增章节"
-				return call(t, s, "POST", "/api/ai/route", input, true)
-			},
-		},
 		{
 			name:   "edit",
 			prompt: "DORA_EDIT_SYSTEM",

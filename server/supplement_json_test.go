@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestExtractJSONValueUnwrapsModelOutput(t *testing.T) {
 	cases := map[string]string{
@@ -12,5 +15,28 @@ func TestExtractJSONValueUnwrapsModelOutput(t *testing.T) {
 		if got := string(extractJSONValue(input)); got != want {
 			t.Fatalf("extractJSONValue(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestCollectAIJSONObservedPreservesDeltaText(t *testing.T) {
+	stream := "event: reasoning\ndata: {\"text\":\"先判断结构\"}\n\n" +
+		"event: delta\ndata: {\"text\":\"{\\\"action\\\":\\\"new\\\"\"}\n\n" +
+		"event: delta\ndata: {\"text\":\",\\\"title\\\":\\\"t\\\"}\"}\n\n" +
+		"event: done\ndata: {}\n\n"
+	var captured captureObserver
+	value, err := collectAIJSONObserved(strings.NewReader(stream), func(progress supplementProgress) error {
+		return captured.Observe(progress)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(value) != `{"action":"new","title":"t"}` {
+		t.Fatalf("unexpected JSON: %s", value)
+	}
+	if captured.output.String() != string(value) {
+		t.Fatalf("delta text was not captured: %q", captured.output.String())
+	}
+	if captured.reasoning.String() != "先判断结构" {
+		t.Fatalf("reasoning text was not captured: %q", captured.reasoning.String())
 	}
 }

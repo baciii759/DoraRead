@@ -55,6 +55,8 @@ type AITurn struct {
 type AIInput struct {
 	Path            string            `json:"path"`
 	Version         string            `json:"version"`
+	DocumentVersion string            `json:"documentVersion,omitempty"`
+	EditorDirty     bool              `json:"editorDirty,omitempty"`
 	Model           string            `json:"model"`
 	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
 	EffortCompat    string            `json:"reasoningEffort,omitempty"`
@@ -67,6 +69,13 @@ type AIInput struct {
 	AttachmentIDs   []string          `json:"attachmentIds,omitempty"`
 	CommentCitation *CommentCitation  `json:"commentCitation,omitempty"`
 	PendingEdit     *AgentPendingEdit `json:"pendingEdit,omitempty"`
+	EditContext     *AgentEditContext `json:"editContext,omitempty"`
+}
+
+type AgentEditContext struct {
+	PreviousContent string   `json:"previousContent,omitempty"`
+	PreviousSummary string   `json:"previousSummary,omitempty"`
+	Feedback        []string `json:"feedback,omitempty"`
 }
 
 // normalizeEffort accepts both the gateway's snake_case field and the
@@ -309,8 +318,8 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		s.serveDocumentEdit(w, r)
 		return
 	}
-	if r.URL.Path == "/api/ai/route" {
-		s.serveAgentRoute(w, r)
+	if r.URL.Path == "/api/ai/agent" {
+		s.serveAgent(w, r)
 		return
 	}
 	if r.URL.Path != "/api/ai/models" && r.URL.Path != "/api/ai/ask" {
@@ -368,8 +377,16 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trace := s.startAITrace("FolioReaderAsk", input.Question, input.SessionID)
+	s.serveAnswerWithTrace(w, r, input, trace, false, false)
+}
+
+func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, input AIInput, trace *aiTrace, slotHeld, streamStarted bool) {
 	failTrace := func(err error) {
 		trace.finish("", err)
+		if streamStarted {
+			sendAIStreamError(w, err)
+			return
+		}
 		aiError(w, err)
 	}
 	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document context", input.Path)
@@ -421,12 +438,14 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		failTrace(err)
 		return
 	}
-	select {
-	case s.ai.slots <- struct{}{}:
-		defer func() { <-s.ai.slots }()
-	default:
-		failTrace(fail(429, "已有提问正在生成，请稍后再试"))
-		return
+	if !slotHeld {
+		select {
+		case s.ai.slots <- struct{}{}:
+			defer func() { <-s.ai.slots }()
+		default:
+			failTrace(fail(429, "已有提问正在生成，请稍后再试"))
+			return
+		}
 	}
 	// The selected passage is quoted data, separate from the user's actual question.
 	data := Object{"documentTitle": title, "selectedText": input.Anchor.Quote, "before": input.Anchor.Prefix, "after": input.Anchor.Suffix, "previousQuestions": input.History}
