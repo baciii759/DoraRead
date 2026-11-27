@@ -255,6 +255,28 @@ func TestModelCatalogAndLoopbackOrigin(t *testing.T) {
 	}
 }
 
+func TestCompletedEventIncludesExactUsage(t *testing.T) {
+	service := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"test-model-snapshot\",\"usage\":{\"input_tokens\":1200,\"output_tokens\":45,\"total_tokens\":1245,\"input_tokens_details\":{\"cached_tokens\":300},\"output_tokens_details\":{\"reasoning_tokens\":12}}}}\n\n")
+	})
+	w := post(t, service, `{"prompt":"x"}`, "application/json")
+	var done map[string]any
+	for _, frame := range strings.Split(w.Body.String(), "\n\n") {
+		for _, line := range strings.Split(frame, "\n") {
+			if strings.HasPrefix(line, "data: ") && strings.Contains(line, "\"usage\"") {
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &done); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	usage, _ := done["usage"].(map[string]any)
+	if done["model"] != "test-model-snapshot" || usage["input_tokens"] != float64(1200) || usage["output_tokens"] != float64(45) || usage["total_tokens"] != float64(1245) || usage["cached_tokens"] != float64(300) || usage["reasoning_tokens"] != float64(12) {
+		t.Fatalf("usage was not relayed: %#v", done)
+	}
+}
+
 func TestConfigRejectsPublicListenersAndExposedKeys(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key")

@@ -12,7 +12,7 @@ func writeAgentRouteDecision(w http.ResponseWriter, action string) {
 	encoded, _ := json.Marshal(AgentRouteDecision{Action: action})
 	delta, _ := json.Marshal(Object{"text": string(encoded)})
 	w.Header().Set("Content-Type", "text/event-stream")
-	_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)
+	_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {\"model\":\"test-model\",\"usage\":{\"input_tokens\":1200,\"output_tokens\":20,\"total_tokens\":1220}}\n\n", delta)
 }
 
 func TestAgentRouteUsesModelDecision(t *testing.T) {

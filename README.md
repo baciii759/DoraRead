@@ -185,7 +185,7 @@ CVM 的 `/var/lib/folio/ai.json` 指向本机双 API 网关。网关分别处理
 
 ### DoraEval
 
-Folio 可选接入同机 DoraEval。在 `/etc/folio/folio.env` 设置 `DORAEVAL_BASE_URL` 后，阅读、Agent 路由、文档修改和全文补充的系统提示词从 DoraEval Prompt 获取，Skill 列表从 DoraEval 读取并写回，AI 请求会上报包含 `AGENT`、`TOOL`、`RETRIEVER`、`LLM` Span 的 Trace。聊天窗口通过单个 `/api/ai/agent` 请求执行 Agent Loop：`route_question` 作为主 Agent 的 Tool 判断回答或改稿，随后在同一 Trace 中继续执行，不再产生独立的路由 Trace。Prompt 和 Skill 默认缓存 60 秒，可用 `DORAEVAL_CACHE_TTL` 调整；DoraEval 不可用时使用代码内置提示词和本机旧 Skill，避免对话完全中断。
+Folio 可选接入同机 DoraEval。在 `/etc/folio/folio.env` 设置 `DORAEVAL_BASE_URL` 后，阅读、Agent 路由、文档修改和全文补充的系统提示词从 DoraEval Prompt 获取，Skill 列表从 DoraEval 读取并写回，AI 请求会上报包含 `AGENT`、`TOOL`、`RETRIEVER`、`LLM` Span 的 Trace。聊天窗口通过单个 `/api/ai/agent` 请求执行 Agent Loop：`route_question` 作为主 Agent 的 Tool 判断回答或改稿，随后在同一 Trace 中继续执行，不再产生独立的路由 Trace。流式回答完成事件中的输入、输出 token 会写入对应 LLM 或 Tool Span，DoraEval 据此汇总 token 并估算 cost。Prompt 和 Skill 默认缓存 60 秒，可用 `DORAEVAL_CACHE_TTL` 调整；DoraEval 不可用时使用代码内置提示词和本机旧 Skill，避免对话完全中断。
 
 首次接入可运行一次 `folio-server -data /var/lib/folio -sync-doraeval`。该命令只创建缺失的托管 Prompt，并把本地旧 Skill 复制到 DoraEval，不覆盖已有远端内容。服务名固定为 `folio-reader`，Agent 版本使用当前发布版本与提交号。DoraEval 需要的变量见 `deploy/folio.env.example`。
 

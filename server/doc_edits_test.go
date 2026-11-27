@@ -24,7 +24,7 @@ func writeDocumentEditPlan(w http.ResponseWriter, plan DocumentEditPlan) {
 	encoded, _ := json.Marshal(plan)
 	delta, _ := json.Marshal(Object{"text": string(encoded)})
 	w.Header().Set("Content-Type", "text/event-stream")
-	_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)
+	_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {\"model\":\"test-model\",\"usage\":{\"input_tokens\":800,\"output_tokens\":100,\"total_tokens\":900}}\n\n", delta)
 }
 
 func TestDocumentEditBuildsReviewableDiffWithoutMutatingLibrary(t *testing.T) {

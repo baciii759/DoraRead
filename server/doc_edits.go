@@ -676,6 +676,9 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 		var observe supplementObserver
 		if input.Stream {
 			observe = func(progress supplementProgress) error {
+				if progress.Event == "done" {
+					return nil
+				}
 				if progress.Event == "reasoning" {
 					return send("reasoning", Object{"text": progress.Text})
 				}
@@ -702,6 +705,7 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 		}
 		result, collectErr := collectAIJSONLimited(response.Body, combinedObserve, maxDocumentEditJSONBytes)
 		_ = response.Body.Close()
+		captured.apply(llmSpan)
 		llmSpan.End(captured.output.String(), collectErr)
 		if collectErr != nil {
 			if ctx.Err() != nil {

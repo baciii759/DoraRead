@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -178,6 +179,43 @@ func traceSpanKinds(t *testing.T, payload map[string]any) (map[string]string, ma
 	return kinds, outputs
 }
 
+func traceSpanInts(t *testing.T, payload map[string]any) map[string]map[string]int {
+	t.Helper()
+	values := map[string]map[string]int{}
+	resourceSpans, _ := payload["resourceSpans"].([]any)
+	if len(resourceSpans) != 1 {
+		t.Fatalf("unexpected resource spans: %#v", payload)
+	}
+	scopeSpans, _ := resourceSpans[0].(map[string]any)["scopeSpans"].([]any)
+	if len(scopeSpans) != 1 {
+		t.Fatalf("unexpected scope spans: %#v", resourceSpans[0])
+	}
+	spans, _ := scopeSpans[0].(map[string]any)["spans"].([]any)
+	for _, raw := range spans {
+		span := raw.(map[string]any)
+		name, _ := span["name"].(string)
+		attributes, _ := span["attributes"].([]any)
+		for _, rawAttribute := range attributes {
+			attribute := rawAttribute.(map[string]any)
+			key, _ := attribute["key"].(string)
+			value, _ := attribute["value"].(map[string]any)
+			text, _ := value["intValue"].(string)
+			if text == "" {
+				continue
+			}
+			number, err := strconv.Atoi(text)
+			if err != nil {
+				continue
+			}
+			if values[name] == nil {
+				values[name] = map[string]int{}
+			}
+			values[name][key] = number
+		}
+	}
+	return values
+}
+
 func TestAITracePromptAndRemoteSkillUseDoraEval(t *testing.T) {
 	fixture := newDoraFixture()
 	dora := httptest.NewServer(fixture)
@@ -330,7 +368,7 @@ func TestAgentRouteIsToolSpanInExecutionTrace(t *testing.T) {
 					})
 				default:
 					w.Header().Set("Content-Type", "text/event-stream")
-					_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"DoraEval traced answer\"}\n\nevent: done\ndata: {}\n\n")
+					_, _ = io.WriteString(w, "event: delta\ndata: {\"text\":\"DoraEval traced answer\"}\n\nevent: done\ndata: {\"model\":\"test-model\",\"usage\":{\"input_tokens\":900,\"output_tokens\":120,\"total_tokens\":1020}}\n\n")
 				}
 			})
 			s.dora = doraServiceForTest(t, dora)
@@ -360,6 +398,17 @@ func TestAgentRouteIsToolSpanInExecutionTrace(t *testing.T) {
 			}
 			if test.llmOutput != "" && outputs["chat test-model"] != test.llmOutput {
 				t.Fatalf("execution LLM output was not preserved: %#v", outputs)
+			}
+			numbers := traceSpanInts(t, payload)
+			if numbers["route_question"]["gen_ai.usage.input_tokens"] != 1200 || numbers["route_question"]["gen_ai.usage.output_tokens"] != 20 {
+				t.Fatalf("route tool usage was not preserved: %#v", numbers)
+			}
+			expectedInput, expectedOutput := 800, 100
+			if test.action == "answer" {
+				expectedInput, expectedOutput = 900, 120
+			}
+			if numbers["chat test-model"]["gen_ai.usage.input_tokens"] != expectedInput || numbers["chat test-model"]["gen_ai.usage.output_tokens"] != expectedOutput {
+				t.Fatalf("LLM usage was not preserved: %#v", numbers)
 			}
 			for _, name := range []string{"FolioReaderAsk", "FolioDocumentEdit", "FolioAgentRoute"} {
 				if _, exists := kinds[name]; exists {
@@ -421,7 +470,7 @@ func TestDoraPromptAndTraceCoverEditAndSupplement(t *testing.T) {
 					plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "补充正文。", Summary: "新增问题"})
 					delta, _ := json.Marshal(Object{"text": string(plan)})
 					w.Header().Set("Content-Type", "text/event-stream")
-					_, _ = w.Write([]byte("event: delta\ndata: " + string(delta) + "\n\nevent: done\ndata: {}\n\n"))
+					_, _ = w.Write([]byte("event: delta\ndata: " + string(delta) + "\n\nevent: done\ndata: {\"model\":\"test-model\",\"usage\":{\"input_tokens\":600,\"output_tokens\":80,\"total_tokens\":680}}\n\n"))
 				}
 			})
 			s.dora = doraServiceForTest(t, dora)
@@ -438,9 +487,17 @@ func TestDoraPromptAndTraceCoverEditAndSupplement(t *testing.T) {
 			}
 			payload := fixture.traces[0]
 			fixture.mu.Unlock()
-			kinds, _ := traceSpanKinds(t, payload)
+			kinds, outputs := traceSpanKinds(t, payload)
 			if kinds[test.root] != "AGENT" {
 				t.Fatalf("missing root trace for %s: %#v", test.name, kinds)
+			}
+			numbers := traceSpanInts(t, payload)
+			expectedInput, expectedOutput := 800, 100
+			if test.name == "supplement" {
+				expectedInput, expectedOutput = 600, 80
+			}
+			if numbers["chat test-model"]["gen_ai.usage.input_tokens"] != expectedInput || numbers["chat test-model"]["gen_ai.usage.output_tokens"] != expectedOutput {
+				t.Fatalf("LLM usage was not preserved for %s: %#v outputs=%#v", test.name, numbers, outputs)
 			}
 		})
 	}
