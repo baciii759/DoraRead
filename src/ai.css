@@ -191,6 +191,7 @@
 .edit-review-bar > span { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; color: var(--secondary); font-size: 11px; }
 .edit-review-bar > span > small { flex-basis: 100%; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .edit-review-bar > div { display: flex; flex: none; gap: 6px; }
+.edit-review-bar .subtle-button { color: var(--text); }
 .edit-review-float { position: absolute; z-index: 18; left: 50%; right: auto; bottom: 18px; width: min(760px, calc(100% - 32px)); margin: 0; transform: translateX(-50%); background: color-mix(in srgb, var(--paper) 94%, transparent); box-shadow: 0 14px 40px #10271b24, 0 2px 8px #10271b14; backdrop-filter: blur(12px); }
 .markdown-body .ai-edit-changed { background: color-mix(in srgb, #3fb950 16%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, #3fb950 24%, transparent); border-radius: 4px; }
 :root[data-theme="dark"] .markdown-body .ai-edit-changed { background: color-mix(in srgb, #3fb950 20%, transparent); }
