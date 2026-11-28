@@ -85,6 +85,24 @@ type DocumentEditPreview struct {
 	Stats   DocumentEditStats  `json:"stats"`
 }
 
+const documentEditJSONExample = `{
+  "summary": "更新章节标题并在其后补充说明。",
+  "edits": [
+    {
+      "op": "replace",
+      "find": "## 旧标题",
+      "replace": "## 新标题",
+      "content": ""
+    },
+    {
+      "op": "insert_after",
+      "find": "## 新标题",
+      "replace": "",
+      "content": "\n\n这里是新增正文。"
+    }
+  ]
+}`
+
 const documentEditInstructions = `你是 Markdown 文档编辑代理。根据用户指令修改当前文档，只输出最小必要的编辑补丁，绝不重写整篇文档。
 
 当前文档是唯一编辑对象。用户要求可能包括追加、删除、替换、移动或重排。把这些要求表达为 edits 数组中的操作，按数组顺序应用后得到最终文档。
@@ -116,7 +134,10 @@ const documentEditValidationRules = `输出必须同时满足以下规范：
 5. 补丁总量（find 与 replace / content 之和）不超过 256 KiB；应用后的文档不超过 768 KiB。
 6. 应用后的文档必须与原文实际不同；代码围栏与 $$ 公式必须成对闭合；不能把整篇文档包进代码围栏。
 7. 必须落实 instruction 和 feedback 中的全部要求；后续 feedback 是对当前草稿的增量修改，不得丢失此前已完成的修改。
-8. summary 必须非空，最多 2000 字节。不得声称已保存；保存由用户在审阅后确认。`
+8. summary 必须非空，最多 2000 字节。不得声称已保存；保存由用户在审阅后确认。
+
+输出格式示例（仅示意字段结构；必须把 find、replace、content 换成当前文档中的真实原文，不能照抄示例）：
+` + documentEditJSONExample
 
 func documentEditFormat() Object {
 	edit := Object{

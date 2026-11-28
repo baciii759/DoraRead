@@ -19,6 +19,11 @@ type AgentPendingEdit struct {
 	Summary     string `json:"summary"`
 }
 
+const (
+	agentRouteAnswerExample = `{"action":"answer"}`
+	agentRouteEditExample   = `{"action":"edit"}`
+)
+
 const agentRouteInstructions = `你是 Folio 文档操作代理，只判断用户最新消息应该走哪条路径，不直接回答问题，也不执行编辑。
 
 可选动作只有：
@@ -29,7 +34,11 @@ const agentRouteInstructions = `你是 Folio 文档操作代理，只判断用�
 
 如果 pendingEdit 存在，表示当前文档已有一份等待用户确认的修改提案。用户的新消息可能是在继续调整这份提案（选择 edit），也可能是在问一个与提案无关的问题（选择 answer），按最新消息的主要意图判断。
 
-严格输出指定 JSON，不要回答用户问题，不要输出解释。`
+严格输出指定 JSON，不要回答用户问题，不要输出解释。
+
+输出格式示例（只能输出其中一个 JSON 对象，不要输出代码围栏、解释或其他字段）：
+answer：` + agentRouteAnswerExample + `
+edit：` + agentRouteEditExample
 
 func agentRouteFormat() Object {
 	return Object{
