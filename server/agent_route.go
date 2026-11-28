@@ -104,6 +104,9 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 				span.span.Provider = "edgeone"
 				span.span.Attributes["agent.route.decider"] = "jev"
 				span.span.Attributes["agent.route.confidence"] = decision.Confidence
+				for option, probability := range decision.Probabilities {
+					span.span.Attributes["agent.route.probability."+option] = probability
+				}
 			}
 			decision.Usage.apply(span, decision.Model)
 			output, _ := json.Marshal(Object{"action": decision.Action})

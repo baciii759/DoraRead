@@ -43,28 +43,38 @@ body.panel-resizing * { cursor: col-resize !important; }
 .chat-turn-actions > button:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 .chat-turn-actions > button:disabled { opacity: 1; color: var(--muted); background: var(--panel); }
 .chat-composer { flex-shrink: 0; overflow: auto; max-height: 58%; border-top: 1px solid var(--line); padding: 12px 15px 10px; background: var(--paper); }
-.chat-input-shell { position: relative; }
-.chat-input-shell > textarea { display: block; width: 100%; min-height: 112px; max-height: 220px; resize: vertical; padding: 10px 54px 44px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font-size: 13px; line-height: 1.7; }
-.chat-input-shell > textarea:focus { border-color: var(--accent); }
+.chat-input-shell { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 4px 6px 6px; }
+.chat-input-shell:focus-within { border-color: var(--accent); }
+.chat-input-shell > textarea { display: block; width: 100%; min-height: 84px; max-height: 220px; resize: vertical; padding: 10px 8px 4px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font-size: 13px; line-height: 1.7; }
+.chat-input-shell > textarea:focus { outline: none; }
 .chat-reference { display: flex; align-items: flex-start; gap: 7px; border-left: 2px solid var(--accent); color: var(--secondary); padding: 7px 5px 7px 9px; margin-bottom: 10px; background: var(--accent-soft); border-radius: 0 6px 6px 0; }
 .chat-reference > svg { margin-top: 4px; }
 .chat-reference > span { flex: 1; max-height: 72px; overflow: auto; overflow-wrap: anywhere; font-size: 11px; line-height: 1.8; }
 .chat-reference .icon-button { width: 23px; height: 23px; }
-.chat-compose-options { display: flex; gap: 10px; margin-top: 10px; }
-.chat-compose-options > label { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
-.chat-compose-options select { min-height: 36px; padding-block: 7px; font-size: 11px; }
-.chat-model-field { display: flex; flex: 1.4; flex-direction: column; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
 .chat-skills { font-size: 10px; color: var(--secondary); margin-top: 12px; }
 .chat-skills summary { cursor: pointer; padding: 3px 0; }
 .chat-skills summary > span { color: var(--accent); margin-left: 3px; }
 .chat-skills > button { display: inline-flex; align-items: center; gap: 5px; margin-top: 10px; color: var(--accent); }
 .chat-skills .ai-skill-chips { max-height: 130px; overflow: auto; }
 .chat-send-row { display: flex; align-items: center; gap: 8px; }
-.chat-input-status { position: absolute; left: 12px; right: 54px; bottom: 12px; min-width: 0; pointer-events: none; }
+.chat-input-status { min-height: 0; padding: 0 7px; pointer-events: none; }
+.chat-input-status > small { display: block; padding-bottom: 2px; }
 .chat-send-row > small { overflow: hidden; font-size: 9px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .chat-send-row button { min-height: 36px; }
-.chat-input-buttons { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; }
-.chat-input-buttons > button { width: 36px; min-height: 36px; padding: 0; justify-content: center; border-radius: 8px; }
+.chat-input-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 2px 0; }
+.chat-model-inline { display: flex; flex: 1; min-width: 0; }
+.chat-model-inline .model-picker { width: 100%; }
+.chat-model-inline .model-picker-trigger { width: fit-content; max-width: 100%; min-height: 30px; padding: 5px 7px; border: 0; background: transparent; color: var(--secondary); font-size: 10px; }
+.chat-model-inline .model-picker-trigger:hover { border-radius: 7px; background: var(--surface-hover); }
+.chat-model-inline .model-picker-effort-pill { font-size: 8px; }
+.chat-input-toolbar-end { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
+.chat-scope-inline { display: flex; min-width: 0; }
+.chat-scope-inline .styled-select { width: auto; }
+.chat-scope-inline select { max-width: 112px; min-height: 30px; padding: 4px 22px 4px 6px; border: 0; background: transparent; color: var(--muted); font-size: 10px; }
+.chat-scope-inline .styled-select > svg { right: 5px; width: 13px; height: 13px; }
+.chat-scope-inline select:hover { border-radius: 7px; background: var(--surface-hover); }
+.chat-input-buttons { position: static; display: flex; flex: none; align-items: center; }
+.chat-input-buttons > button { width: 32px; min-height: 32px; padding: 0; justify-content: center; border-radius: 50%; }
 .chat-error { font-size: 11px; line-height: 1.8; color: var(--danger); margin-top: 10px; overflow-wrap: anywhere; }
 .chat-error > button { display: inline-flex; align-items: center; gap: 5px; margin-left: 5px; color: var(--accent); }
 .chat-load-more { display: block; margin: 0 auto 15px; color: var(--accent); font-size: 11px; padding: 7px; }
@@ -79,13 +89,14 @@ body.panel-resizing * { cursor: col-resize !important; }
   [data-platform="web"] .right-panel-tabs { gap: 22px; }
   [data-platform="web"] .right-panel-tabs > button { min-height: 48px; font-size: 14px; }
   [data-platform="web"] .chat-composer { padding: 12px 14px 10px; }
-  [data-platform="web"] .chat-input-shell > textarea { min-height: 126px; padding-right: 62px; padding-bottom: 56px; font-size: 16px; }
-  [data-platform="web"] .chat-compose-options select { font-size: 16px; min-height: 44px; }
+  [data-platform="web"] .chat-input-shell > textarea { min-height: 108px; padding: 12px 9px 4px; font-size: 16px; }
+  [data-platform="web"] .chat-model-inline .model-picker-trigger { min-height: 40px; padding: 7px 8px; font-size: 15px; }
+  [data-platform="web"] .chat-model-inline .model-picker-effort-pill { font-size: 10px; }
+  [data-platform="web"] .chat-scope-inline select { max-width: 138px; min-height: 40px; font-size: 14px; }
   [data-platform="web"] .chat-reference .icon-button { width: 32px; height: 32px; }
   [data-platform="web"] .chat-turn-actions > button { min-height: 44px; font-size: 11px; }
-  [data-platform="web"] .chat-input-buttons { right: 7px; bottom: 7px; }
   [data-platform="web"] .chat-input-buttons > button { width: 44px; min-height: 44px; padding: 0; }
-  [data-platform="web"] .chat-input-status { left: 13px; right: 60px; bottom: 14px; }
+  [data-platform="web"] .chat-input-status { padding-inline: 8px; }
   [data-platform="web"] .chat-skills { font-size: 12px; }
   [data-platform="web"] .chat-skills > button { min-height: 36px; }
   [data-platform="web"] .chat-response .chat-answer { font-size: 14px; }
