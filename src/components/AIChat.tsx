@@ -11,6 +11,7 @@ import ChatMedia from './ChatMedia';
 import CacheUsage from './CacheUsage';
 import ReasoningPanel from './ReasoningPanel';
 import AgentEditTurn, { type AgentEditState } from './AgentEditTurn';
+import ModelPicker from './ModelPicker';
 import { uploadChatFile, maxChatFileBytes } from '../cloud/chat-media';
 import { acknowledgeChatTurn, pendingChatTurns, saveChatTurn } from '../cloud/chat-storage';
 import { loadAppliedEdits, type AppliedDocumentEdit } from '../cloud/edit-storage';
@@ -121,12 +122,7 @@ function ChatConversation(props: ConversationProps) {
   const selectedDetail = catalog?.model_details?.[model];
   const reasoningOptions = selectedDetail?.reasoning_effort ?? [];
   const reasoningKey = reasoningOptions.join(',');
-  const modelOptionLabel = (id: string) => {
-    const detail = catalog?.model_details?.[id];
-    const name = detail?.label || id;
-    const badges = [detail?.multimodal ? '多模态' : '', detail?.context_label || ''].filter(Boolean);
-    return badges.length ? `${name} · ${badges.join(' · ')}` : name;
-  };
+  const modelLabel = (id: string) => catalog?.model_details?.[id]?.label || id;
   const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, documentVersion: doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: scope === 'none' ? undefined : citation, anchor: scope === 'none' ? { quote: '', start: 0, prefix: '', suffix: '' } : (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
 
   useEffect(() => {
@@ -338,7 +334,7 @@ function ChatConversation(props: ConversationProps) {
       {!turns.length && <div className="chat-empty"><Sparkles size={26}/><h3>边读边问</h3><p>选中正文后点击「提问」，引用这段文字继续聊；也可以直接结合全文提问。</p></div>}
       {turns.map(turn => { const edit = editStates[turn.id]; return <section className="chat-turn" data-chat-turn={turn.id} key={turn.id}>
         <div className="chat-question">{turn.context.commentCitation ? <button className="chat-turn-quote" onClick={()=>props.onLocateComment(turn.context.commentCitation!)} title="定位引用旁注"><Quote size={12}/><span>旁注 · {turn.context.commentCitation.author}：{turn.context.commentCitation.text}</span></button> : turn.context.scope === 'selection' && <button className="chat-turn-quote" onClick={() => props.onLocate(turn.context.anchor)} title="定位到引用文字"><Quote size={12}/><span>{turn.context.anchor.quote}</span></button>}<p>{turn.question}</p>{!!turn.attachments?.length&&<ChatMedia files={turn.attachments} onError={setActionError}/>}</div>
-        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelOptionLabel(turn.model)}>{modelOptionLabel(turn.model)}</small></div></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
+        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelLabel(turn.model)}>{modelLabel(turn.model)}</small></div></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
           {edit ? <AgentEditTurn state={edit} active={props.pendingEdit?.turnId === turn.id} onApply={async () => { await props.onApplyEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'applied' } })); }} onDiscard={() => { props.onDiscardEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'discarded' } })); }}/> : <>
             <Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>{routingTurn === turn.id ? '正在判断意图…' : '正在回答当前问题…'}</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
             {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
@@ -350,7 +346,13 @@ function ChatConversation(props: ConversationProps) {
     <form className="chat-composer" onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();}}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();event.stopPropagation();void addFiles([...event.dataTransfer.files]);}}} onSubmit={event => { event.preventDefault(); void ask(); }}>
       {(scope === 'selection' || citation) && anchor && <div className="chat-reference"><Quote size={13}/><span>{citation ? <>旁注 · {citation.author}<br/>{citation.text}</> : anchor.quote}</span><IconButton label={citation ? "移除旁注引用" : "移除选区引用"} onClick={() => { setAnchor(undefined); setCitation(undefined); setScope('document'); }}><X size={13}/></IconButton></div>}
       <ChatMedia files={attachments} onAdd={files=>void addFiles(files)} onRemove={id=>setAttachments(old=>old.filter(file=>file.id!==id))} disabled={busy} uploading={uploading} onError={setError}/>
-      <div className="chat-compose-options"><label><span>回答模型</span><StyledSelect aria-label="对话模型" disabled={busy || loading || !catalog?.available} value={model} onChange={event => { setModel(event.target.value); setReasoningEffort(''); }}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(id => <option key={id} value={id}>{modelOptionLabel(id)}</option>)}</StyledSelect>{selectedDetail && <small className="chat-model-meta">{[selectedDetail.multimodal ? '🖼️ 多模态' : '', selectedDetail.context_label || ''].filter(Boolean).join(' · ') || '—'}</small>}</label>{reasoningOptions.length > 0 && <label className="chat-reasoning"><span>推理强度</span><StyledSelect aria-label="推理强度" disabled={busy || loading} value={reasoningEffort} onChange={event => setReasoningEffort(event.target.value)}><option value="">默认</option>{reasoningOptions.map(effort => <option key={effort} value={effort}>{effort}</option>)}</StyledSelect></label>}<label><span>参考范围</span><StyledSelect aria-label="对话参考范围" value={scope} disabled={busy} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label></div>
+      <div className="chat-compose-options">
+        <div className="chat-model-field">
+          <span>回答模型</span>
+          <ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={busy || loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/>
+        </div>
+        <label><span>参考范围</span><StyledSelect aria-label="对话参考范围" value={scope} disabled={busy} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
+      </div>
       <details className="chat-skills"><summary>使用 Skill <span>{skillIds?.length || 0}</span></summary><div className="ai-skill-chips">{skills.map(skill => <label key={skill.id}><input type="checkbox" checked={skillIds?.includes(skill.id) || false} disabled={busy || (skillIds?.length || 0) >= 8 && !skillIds?.includes(skill.id)} onChange={event => setSkillIds(current => event.target.checked ? [...current || [], skill.id] : current?.filter(id => id !== skill.id))}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">尚未配置 Skill</span>}</div><button type="button" onClick={props.onManageSkills} disabled={busy}><Settings2 size={12}/>管理 Skill</button></details>
       {error && <p className="chat-error" role="alert">{error}</p>}
       {syncError && <div className="chat-error" role="alert"><span>{syncError}。对话草稿已保留在本机。</span><button type="button" onClick={() => void loadHistory()}><RefreshCw size={12}/>重新同步</button></div>}
