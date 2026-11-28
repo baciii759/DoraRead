@@ -191,6 +191,10 @@ Folio 可选接入同机 DoraEval。在 `/etc/folio/folio.env` 设置 `DORAEVAL_
 
 首次接入可运行一次 `folio-server -data /var/lib/folio -sync-doraeval`。该命令只创建缺失的托管 Prompt，并把本地旧 Skill 复制到 DoraEval，不覆盖已有远端内容。服务名固定为 `folio-reader`，Agent 版本使用当前发布版本与提交号。DoraEval 需要的变量见 `deploy/folio.env.example`。
 
+### Jev 路由
+
+在 `/etc/folio/folio.env` 设置 `JEV_API_KEY` 后，`route_question` 优先调用 EdgeOne Makers 的 Jev（`@makers/jev`）做回答/改稿决策。Jev 只支持 `/v1/systemone` 结构化判断，不进入聊天模型列表，也不参与最终回答生成；请求失败、超时或返回无效选项时自动回退到原 LLM 路由。可用 `JEV_BASE_URL` 和 `JEV_MODEL` 覆盖默认地址与模型别名。
+
 新增的 [CVM OpenAI 服务](integrations/openai-cvm-service/README.md) 提供静态 Go 二进制、systemd 服务、每日订阅更新和节点自动切换。密钥、订阅 URL 和节点配置保存在 CVM 私有目录中。订阅更新先校验、热加载并测试出口，通过后才保存；失败时保留或恢复上一份可用配置。当前部署每天北京时间 04:00 更新订阅，每 60 秒检测节点。
 
 仓库仍保留原 Mac 桥接服务，用于本地开发或迁移回滚。旧的 `com.folio.ai-bridge` LaunchAgent 调用 `integrations/openai-stream-service`，监听 `127.0.0.1:18788`，通过 SSH 转发到 CVM 的回环端口。桥接配置位于 `~/.config/folio-ai-bridge/`，日志位于 `~/Library/Logs/folio-ai-bridge/`。需要恢复旧连接时，先配置本机 `~/.config/openai-stream-service/api-key`，再提供 SSH 密钥和已核验的主机指纹文件：

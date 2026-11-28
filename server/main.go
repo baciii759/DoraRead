@@ -82,6 +82,7 @@ type Server struct {
 	account              Account
 	failures             map[string][]time.Time
 	ai                   *AIBridge
+	jev                  *JevClient
 	dora                 *DoraEvalService
 }
 type apiError struct {
@@ -170,6 +171,10 @@ func loadServer(data, static, origin string) (*Server, error) {
 		return nil, err
 	}
 	if err := s.configureAI(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if s.jev, err = configureJev(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
