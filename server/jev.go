@@ -55,10 +55,11 @@ type jevResponse struct {
 }
 
 type jevDecision struct {
-	Action     string
-	Confidence float64
-	Usage      aiUsage
-	Model      string
+	Action        string
+	Confidence    float64
+	Probabilities map[string]float64
+	Usage         aiUsage
+	Model         string
 }
 
 func configureJev() (*JevClient, error) {
@@ -163,5 +164,5 @@ func (j *JevClient) route(ctx context.Context, input AIInput, title string) (jev
 	if model == "" {
 		model = j.Model
 	}
-	return jevDecision{Action: answer.Choice, Confidence: answer.Confidence, Usage: value.Usage, Model: model}, nil
+	return jevDecision{Action: answer.Choice, Confidence: answer.Confidence, Probabilities: answer.Probabilities, Usage: value.Usage, Model: model}, nil
 }

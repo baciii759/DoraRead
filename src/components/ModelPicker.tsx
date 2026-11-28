@@ -111,6 +111,7 @@ export default function ModelPicker({ models, details, value, effort, onChange, 
         ref={triggerRef}
         type="button"
         className="model-picker-trigger"
+        aria-label="回答模型"
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
