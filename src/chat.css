@@ -190,7 +190,7 @@ body.panel-resizing * { cursor: col-resize !important; }
 .model-picker-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-size: 12px; }
 .model-picker-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 9px; }
 .model-picker-effort-toggle { display: grid; place-items: center; width: 34px; border-radius: 7px; color: var(--muted); }
-.model-picker-effort-toggle:hover, .model-picker-effort-toggle.is-open { color: var(--accent); background: var(--accent-soft); }
+.model-picker-effort-toggle:hover, .model-picker-effort-toggle.is-open { color: var(--accent); }
 .model-picker-efforts { position: absolute; left: calc(100% + 6px); width: 150px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
 .model-picker-efforts.is-flipped { left: auto; right: calc(100% + 6px); }
 .model-picker-efforts-title { display: block; padding: 6px 8px 7px; color: var(--muted); font-size: 9px; }
@@ -213,3 +213,20 @@ body.panel-resizing * { cursor: col-resize !important; }
 .chat-queued { display: inline-flex; align-items: center; gap: 6px; pointer-events: auto; }
 .chat-queued > button { color: var(--accent); font-size: 9px; text-decoration: underline; }
 .chat-input-buttons { gap: 6px; }
+
+/* Composer toolbar: attach and skill sit in the bottom row */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.chat-attach-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; color: var(--secondary); }
+.chat-attach-icon:hover:not(:disabled) { background: var(--surface-hover); color: var(--accent); }
+.chat-skill-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; border-radius: 7px; color: var(--secondary); font-size: 10px; }
+.chat-skill-toggle:hover, .chat-skill-toggle.is-open { background: var(--surface-hover); color: var(--accent); }
+.chat-skill-toggle > span { color: var(--accent); }
+.skill-menu { width: 220px; padding: 6px; }
+.skill-menu-list { display: flex; flex-direction: column; max-height: 220px; overflow: auto; }
+.skill-menu-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; color: var(--secondary); font-size: 11px; cursor: pointer; }
+.skill-menu-item:hover { color: var(--accent); background: var(--surface-hover); }
+.skill-menu-item input { accent-color: var(--accent); }
+.skill-menu-manage { display: flex; align-items: center; gap: 5px; width: 100%; margin-top: 4px; padding: 8px; border-top: 1px solid var(--line); color: var(--accent); font-size: 10px; }
+@media (max-width: 900px) {
+  [data-platform="web"] .chat-attach-icon, [data-platform="web"] .chat-skill-toggle { min-width: 40px; min-height: 40px; font-size: 13px; }
+}
