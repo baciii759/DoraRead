@@ -23,6 +23,7 @@
 .ai-answer-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--accent); font-size: 12px; margin-bottom: 18px; }
 .ai-answer-heading > span { display: flex; align-items: center; gap: 6px; }
 .ai-answer-heading > span:last-child { font-size: 10px; color: var(--muted); }
+.ai-answer-meta { justify-content: flex-end; min-width: 0; }
 .ai-answer > article { font-size: 14px; line-height: 1.9; min-height: 20px; }
 .ai-result-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
 .ai-result-actions > button { min-height: 38px; font-size: 11px; }

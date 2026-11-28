@@ -24,6 +24,13 @@ type ChatContext struct {
 	Scope           string           `json:"scope"`
 	CommentCitation *CommentCitation `json:"commentCitation,omitempty"`
 }
+type ChatUsage struct {
+	InputTokens     int `json:"inputTokens"`
+	CachedTokens    int `json:"cachedTokens"`
+	OutputTokens    int `json:"outputTokens,omitempty"`
+	TotalTokens     int `json:"totalTokens,omitempty"`
+	ReasoningTokens int `json:"reasoningTokens,omitempty"`
+}
 type ChatTurn struct {
 	ID          string           `json:"id"`
 	Context     ChatContext      `json:"context"`
@@ -36,6 +43,7 @@ type ChatTurn struct {
 	CreatedAt   int64            `json:"createdAt"`
 	SessionID   string           `json:"sessionId,omitempty"`
 	Attachments []ChatAttachment `json:"attachments,omitempty"`
+	Usage       *ChatUsage       `json:"usage,omitempty"`
 }
 
 func (s *Server) chatTurns(documentID, before string) ([]ChatTurn, bool, error) {
@@ -223,6 +231,14 @@ func (s *Server) conversationsAPI(w http.ResponseWriter, r *http.Request) (any, 
 	}
 	if strings.TrimSpace(turn.Question) == "" || len(turn.Question) > 12000 || len(turn.Answer) > 128000 || len(turn.Reasoning) > 160000 || len(turn.Model) > 100 || len(turn.SkillIDs) > 8 || len(turn.Context.Anchor.Quote) > 24000 || len(turn.Context.Anchor.Prefix) > 2000 || len(turn.Context.Anchor.Suffix) > 2000 || turn.Context.Anchor.Start < 0 {
 		return nil, fail(413, "对话内容过长，请复制保存回答后缩小提问范围")
+	}
+	if turn.Usage != nil {
+		values := []int{turn.Usage.InputTokens, turn.Usage.CachedTokens, turn.Usage.OutputTokens, turn.Usage.TotalTokens, turn.Usage.ReasoningTokens}
+		for _, value := range values {
+			if value < 0 || value > 1<<40 {
+				return nil, fail(400, "Token 用量信息无效")
+			}
+		}
 	}
 	for _, id := range turn.SkillIDs {
 		if len(id) > 80 {

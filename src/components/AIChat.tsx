@@ -8,6 +8,7 @@ import { folio } from '../platform';
 import { IconButton, StyledSelect } from './UI';
 import ChatHistory from './ChatHistory';
 import ChatMedia from './ChatMedia';
+import CacheUsage from './CacheUsage';
 import ReasoningPanel from './ReasoningPanel';
 import AgentEditTurn, { type AgentEditState } from './AgentEditTurn';
 import { uploadChatFile, maxChatFileBytes } from '../cloud/chat-media';
@@ -305,10 +306,10 @@ function ChatConversation(props: ConversationProps) {
         }
         setEditStates(current => ({ ...current, [turnId]: { ...current[turnId], status: 'done', preview } }));
         props.onEditProposal({ turnId, path: preview.path, version: preview.version, instruction: baseInstruction, model, feedback, preview });
-        turn = { ...turn, status: 'done', answer: preview.summary };
+        turn = { ...turn, status: 'done', answer: preview.summary, usage: result.usage };
         return;
       }
-      turn = { ...turn, status: 'done' };
+      turn = { ...turn, status: 'done', usage: result.usage };
     } catch (caught) {
       const aborted = active.signal.aborted;
       turn = { ...turn, status: aborted ? 'stopped' : 'error' };
@@ -336,7 +337,7 @@ function ChatConversation(props: ConversationProps) {
       {!turns.length && <div className="chat-empty"><Sparkles size={26}/><h3>边读边问</h3><p>选中正文后点击「提问」，引用这段文字继续聊；也可以直接结合全文提问。</p></div>}
       {turns.map(turn => { const edit = editStates[turn.id]; return <section className="chat-turn" data-chat-turn={turn.id} key={turn.id}>
         <div className="chat-question">{turn.context.commentCitation ? <button className="chat-turn-quote" onClick={()=>props.onLocateComment(turn.context.commentCitation!)} title="定位引用旁注"><Quote size={12}/><span>旁注 · {turn.context.commentCitation.author}：{turn.context.commentCitation.text}</span></button> : turn.context.scope === 'selection' && <button className="chat-turn-quote" onClick={() => props.onLocate(turn.context.anchor)} title="定位到引用文字"><Quote size={12}/><span>{turn.context.anchor.quote}</span></button>}<p>{turn.question}</p>{!!turn.attachments?.length&&<ChatMedia files={turn.attachments} onError={setActionError}/>}</div>
-        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><small title={modelOptionLabel(turn.model)}>{modelOptionLabel(turn.model)}</small></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
+        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelOptionLabel(turn.model)}>{modelOptionLabel(turn.model)}</small></div></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
           {edit ? <AgentEditTurn state={edit} active={props.pendingEdit?.turnId === turn.id} onApply={async () => { await props.onApplyEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'applied' } })); }} onDiscard={() => { props.onDiscardEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'discarded' } })); }}/> : <>
             <Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>{routingTurn === turn.id ? '正在判断意图…' : '正在回答当前问题…'}</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
             {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}

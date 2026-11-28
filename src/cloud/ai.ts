@@ -2,6 +2,10 @@ import type { Anchor } from '../types';
 
 export interface CommentCitation { threadId: string; messageId?: string; author: string; text: string }
 export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string }
+export interface ChatUsage {
+  inputTokens: number; cachedTokens: number;
+  outputTokens?: number; totalTokens?: number; reasoningTokens?: number;
+}
 export interface AIReference { anchor: Anchor; scope: 'selection' | 'document'; nonce: number; version: string; commentCitation?: CommentCitation }
 export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
 export interface AITurn { question: string; answer: string; attachmentIds?: string[] }
@@ -174,7 +178,34 @@ export interface AgentTurnRequest {
   editContext?: AgentEditContext; editorDirty?: boolean;
 }
 export interface AgentTurnResult {
-  action: AgentRouteAction; preview?: DocumentEditPreview;
+  action: AgentRouteAction; preview?: DocumentEditPreview; usage?: ChatUsage;
+}
+
+function usageCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined;
+}
+
+export function parseChatUsage(value: unknown): ChatUsage | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const details = raw.input_tokens_details && typeof raw.input_tokens_details === 'object' && !Array.isArray(raw.input_tokens_details)
+    ? raw.input_tokens_details as Record<string, unknown>
+    : undefined;
+  const inputTokens = usageCount(raw.input_tokens) ?? usageCount(raw.inputTokens) ?? usageCount(raw.prompt_tokens);
+  const cachedTokens = usageCount(raw.cached_tokens) ?? usageCount(raw.cachedTokens) ?? usageCount(details?.cached_tokens);
+  if (inputTokens === undefined || cachedTokens === undefined) return undefined;
+  const outputTokens = usageCount(raw.output_tokens) ?? usageCount(raw.outputTokens) ?? usageCount(raw.completion_tokens);
+  const totalTokens = usageCount(raw.total_tokens) ?? usageCount(raw.totalTokens);
+  const outputDetails = raw.output_tokens_details && typeof raw.output_tokens_details === 'object' && !Array.isArray(raw.output_tokens_details)
+    ? raw.output_tokens_details as Record<string, unknown>
+    : undefined;
+  const reasoningTokens = usageCount(raw.reasoning_tokens) ?? usageCount(raw.reasoningTokens) ?? usageCount(outputDetails?.reasoning_tokens);
+  return {
+    inputTokens, cachedTokens,
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(totalTokens === undefined ? {} : { totalTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+  };
 }
 
 export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSignal, onEvent: (event: AgentTurnStreamEvent) => void): Promise<AgentTurnResult> {
@@ -208,7 +239,7 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
   }
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw new Error('Agent 输出格式无法读取');
   const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = '', action: AgentRouteAction | null = null, preview: DocumentEditPreview | undefined, completed = false;
+  let buffer = '', action: AgentRouteAction | null = null, preview: DocumentEditPreview | undefined, usage: ChatUsage | undefined, completed = false;
   const consume = (frame: string) => {
     const lines = frame.split('\n'), event = lines.find(line => line.startsWith('event:'))?.slice(6).trim();
     const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
@@ -223,8 +254,10 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
     else if (event === 'reasoning' && typeof value.text === 'string') onEvent({ type: 'reasoning', text: value.text });
     else if (event === 'progress' && typeof value.generated === 'number') onEvent({ type: 'progress', generated: value.generated });
     else if (event === 'delta' && typeof value.text === 'string') onEvent({ type: 'delta', text: value.text });
+    else if (event === 'usage') usage = parseChatUsage(value) ?? usage;
     else if (event === 'done') {
       completed = true;
+      usage = parseChatUsage(value?.usage) ?? usage;
       if (action === 'edit') preview = value as DocumentEditPreview;
     } else if (event === 'error') throw new Error(value.message || 'Agent 尚未完成，请重新发送');
   };
@@ -248,19 +281,19 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
   const finalAction: AgentRouteAction | null = action;
   if (!finalAction) throw new Error('Agent 未返回路由结果，请重新发送');
   if (finalAction === 'edit' && !preview) throw new Error('Agent 未返回可确认的修改稿');
-  return { action: finalAction, preview };
+  return { action: finalAction, preview, usage };
 }
 
 export interface ChatTurn {
   id: string; context: AIContext; question: string; answer: string; model: string; skillIds: string[];
   status: 'generating' | 'done' | 'stopped' | 'error'; createdAt: number; synced?: boolean;
-  sessionId?: string; attachments?: ChatAttachment[]; reasoning?: string;
+  sessionId?: string; attachments?: ChatAttachment[]; reasoning?: string; usage?: ChatUsage;
 }
 export interface ChatSession { id: string; documentPath: string; documentName: string; title: string; preview: string; createdAt: number; updatedAt: number; version: number; turnCount: number; archived: boolean; isDefault: boolean }
 export interface SessionPage { sessions: ChatSession[]; defaultSession: ChatSession; hasMore: boolean }
 export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: number; session: ChatSession }
 
-export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = []) {
+export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = []): Promise<ChatUsage | undefined> {
   const response = await fetch('/api/ai/ask', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
@@ -272,7 +305,7 @@ export async function streamAnswer(context: AIContext, question: string, model: 
   }
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw new Error('回答格式无法读取');
   const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = '', completed = false;
+  let buffer = '', completed = false, usage: ChatUsage | undefined;
   const consume = (frame: string) => {
     const lines = frame.split('\n'), event = lines.find(line => line.startsWith('event:'))?.slice(6).trim();
     const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
@@ -280,7 +313,10 @@ export async function streamAnswer(context: AIContext, question: string, model: 
     const value = JSON.parse(data);
     if (event === 'delta' && typeof value.text === 'string') onDelta(value.text);
     else if (event === 'reasoning' && typeof value.text === 'string') onReasoning?.(value.text);
-    else if (event === 'done') completed = true;
+    else if (event === 'done') {
+      completed = true;
+      usage = parseChatUsage(value?.usage);
+    }
     else if (event === 'error') throw new Error(value.message || '回答尚未完成，已保留收到的内容');
   };
   try {
@@ -289,7 +325,7 @@ export async function streamAnswer(context: AIContext, question: string, model: 
       buffer = (buffer + decoder.decode(result.value, { stream: !result.done })).replace(/\r\n/g, '\n');
       let index;
       while ((index = buffer.indexOf('\n\n')) !== -1) { consume(buffer.slice(0, index)); buffer = buffer.slice(index + 2); }
-      if (completed) return;
+      if (completed) return usage;
       if (result.done) break;
     }
     if (!completed) throw new Error('回答连接已中断，已保留收到的内容');
