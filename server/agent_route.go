@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"time"
 
 	"github.com/baciii759/DoraEval/sdk/go/doraeval"
@@ -95,7 +96,28 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 	if err != nil {
 		return "", err
 	}
+	span := trace.startSpan(doraeval.SpanTool, "route_question", input.Question)
+	if s.jev != nil {
+		decision, jevErr := s.jev.route(ctx, input, title)
+		if jevErr == nil {
+			if span != nil && span.span != nil {
+				span.span.Provider = "edgeone"
+				span.span.Attributes["agent.route.decider"] = "jev"
+				span.span.Attributes["agent.route.confidence"] = decision.Confidence
+			}
+			decision.Usage.apply(span, decision.Model)
+			output, _ := json.Marshal(Object{"action": decision.Action})
+			span.End(string(output), nil)
+			return decision.Action, nil
+		}
+		if span != nil && span.span != nil {
+			span.span.Attributes["agent.route.decider"] = "llm-fallback"
+			span.span.Attributes["agent.route.jev_error"] = jevErr.Error()
+		}
+		log.Printf("Jev route unavailable, falling back to LLM: %v", jevErr)
+	}
 	if err := s.checkAIModel(ctx, input.Model, ""); err != nil {
+		span.End("", err)
 		return "", err
 	}
 	data := Object{
@@ -119,7 +141,6 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	routePrompt := "判断以下 Agent 请求应走 answer 还是 edit：\n" + prompt.String()
-	span := trace.startSpan(doraeval.SpanTool, "route_question", input.Question)
 	if span != nil && span.span != nil {
 		span.span.Model = input.Model
 		span.span.Provider = "openai-compatible"
