@@ -19,6 +19,7 @@ import { loadPendingEdits, saveAppliedEdit, savePendingEdits } from './cloud/edi
 import type { AIContext, AIResult, ChatTurn, SupplementPreview, ChatSession, AIReference, CommentCitation, DocumentEditPreview, PendingDocumentEdit } from './cloud/ai';
 
 const defaultPrefs: Preferences = { theme: 'light', fontSize: 17, lineHeight: 1.9, contentWidth: 740, fontFamily: 'sans', sidebar: true, comments: true, author: '我', restoreSession: true, showLineNumbers: true };
+const rightModeKey = 'folio-right-panel-mode';
 type PendingAction = { kind: 'close-tab' | 'reload'; path: string } | { kind: 'quit' };
 const uid = () => crypto.randomUUID();
 const errorText = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
@@ -28,7 +29,8 @@ export default function App() {
   const compactRef = useRef(compact); compactRef.current = compact;
   const [mobilePanel, setMobilePanel] = useState<'library' | 'outline' | 'comments' | null>(null);
   const [aiContext, setAIContext] = useState<AIContext | null>(null);
-  const [rightMode, setRightMode] = useState<'comments' | 'ai'>('comments');
+  const [rightMode, setRightMode] = useState<'comments' | 'ai'>(() => localStorage.getItem(rightModeKey) === 'ai' ? 'ai' : 'comments');
+  useEffect(() => { try { localStorage.setItem(rightModeKey, rightMode); } catch { /* Keep the current tab for this session. */ } }, [rightMode]);
   const [chatReferences, setChatReferences] = useState<Record<string, AIReference>>({});
   const [chatSessionRequests,setChatSessionRequests]=useState<Record<string,{id:string;nonce:number}>>({});
   const [chatSupplement, setChatSupplement] = useState<ChatTurn | null>(null);
