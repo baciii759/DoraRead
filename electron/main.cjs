@@ -74,12 +74,12 @@ function escapeHTML(value) { return value.replace(/[&<>"']/g, c => ({ '&': '&amp
 function makeMenu() {
   const item = (label, accelerator, command) => ({ label, accelerator, click: () => send(command) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(process.platform === 'darwin' ? [{ label: app.name, submenu: [{ role: 'about', label: '关于墨读 Folio' }, { type: 'separator' }, item('阅读设置…', 'CmdOrCtrl+,', 'settings'), { type: 'separator' }, { role: 'hide', label: '隐藏墨读' }, { role: 'hideOthers', label: '隐藏其他' }, { role: 'unhide', label: '显示全部' }, { type: 'separator' }, { role: 'quit', label: '退出墨读' }] }] : []),
+    ...(process.platform === 'darwin' ? [{ label: 'DoraRead', submenu: [{ role: 'about', label: '关于 DoraRead' }, { type: 'separator' }, item('阅读设置…', 'CmdOrCtrl+,', 'settings'), { type: 'separator' }, { role: 'hide', label: '隐藏 DoraRead' }, { role: 'hideOthers', label: '隐藏其他' }, { role: 'unhide', label: '显示全部' }, { type: 'separator' }, { role: 'quit', label: '退出 DoraRead' }] }] : []),
     { label: '文件', submenu: [item('打开文件…', 'CmdOrCtrl+O', 'open'), item('关闭标签页', 'CmdOrCtrl+W', 'close-tab'), { type: 'separator' }, item('保存修改', 'CmdOrCtrl+S', 'save'), item('另存为…', 'CmdOrCtrl+Shift+S', 'save-as'), { type: 'separator' }, item('导出 PDF…', 'CmdOrCtrl+Shift+E', 'export-pdf'), item('导出 HTML…', undefined, 'export-html'), item('导出批注…', undefined, 'export-annotations'), item('导入批注…', undefined, 'import-annotations'), { type: 'separator' }, item('打印…', 'CmdOrCtrl+P', 'print')] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }, { type: 'separator' }, item('查找…', 'CmdOrCtrl+F', 'find'), item('添加评论', 'CmdOrCtrl+Shift+M', 'comment')] },
     { label: '阅读', submenu: [item('显示 / 隐藏侧栏', 'CmdOrCtrl+\\', 'sidebar'), item('显示 / 隐藏评论', 'CmdOrCtrl+Shift+C', 'comments'), item('专注阅读', 'CmdOrCtrl+Shift+F', 'focus'), item('查看 / 编辑源文', 'CmdOrCtrl+E', 'source'), item('放大文字', 'CmdOrCtrl+=', 'zoom-in'), item('缩小文字', 'CmdOrCtrl+-', 'zoom-out'), item('重置字号', 'CmdOrCtrl+0', 'zoom-reset'), { type: 'separator' }, { role: 'togglefullscreen', label: '进入全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'zoom', label: '缩放' }, { role: 'front', label: '全部置于前面' }] },
-    { label: '帮助', submenu: [item('墨读使用指南', undefined, 'guide'), item('键盘快捷键', 'CmdOrCtrl+/', 'shortcuts'), ...(!app.isPackaged ? [{ role: 'toggleDevTools', label: '开发者工具' }] : [])] },
+    { label: '帮助', submenu: [item('使用指南', undefined, 'guide'), item('键盘快捷键', 'CmdOrCtrl+/', 'shortcuts'), ...(!app.isPackaged ? [{ role: 'toggleDevTools', label: '开发者工具' }] : [])] },
   ]));
 }
 
@@ -170,7 +170,7 @@ function registerIPC() {
     const stat = await fsp.stat(result.filePaths[0]);
     if (stat.size > 8 * 1024 * 1024) throw new Error('批注文件过大');
     const payload = JSON.parse(await fsp.readFile(result.filePaths[0], 'utf8'));
-    if (payload.format !== 'folio-annotations' || payload.version !== 1) throw new Error('这不是墨读批注文件');
+    if (payload.format !== 'folio-annotations' || payload.version !== 1) throw new Error('这不是 DoraRead 批注文件');
     const currentHash = hash(await fsp.readFile(file));
     if (payload.documentHash !== currentHash) {
       const confirm = await dialog.showMessageBox(win, { type: 'question', message: '文档与导出批注时的内容不同', detail: '将根据引文尝试重新定位。请确认这是对应的文档。', buttons: ['取消', '仍然导入'], defaultId: 0, cancelId: 0 });
@@ -188,7 +188,7 @@ function registerIPC() {
     const ext = { pdf: 'pdf', html: 'html', annotations: 'folio.json' }[payload.format];
     let output;
     if (ext) {
-      const result = await dialog.showSaveDialog(win, { title: '导出文档', defaultPath: title + '.' + ext, filters: [{ name: ext === 'folio.json' ? '墨读批注' : ext.toUpperCase(), extensions: [ext] }] });
+      const result = await dialog.showSaveDialog(win, { title: '导出文档', defaultPath: title + '.' + ext, filters: [{ name: ext === 'folio.json' ? 'DoraRead 批注' : ext.toUpperCase(), extensions: [ext] }] });
       if (result.canceled) return null;
       output = result.filePath;
     }
@@ -216,7 +216,7 @@ function registerIPC() {
 async function createWindow() {
   win = new BrowserWindow({
     width: 1480, height: 950, minWidth: 920, minHeight: 620, show: false,
-    title: '墨读 Folio', backgroundColor: '#f7f8f6', titleBarStyle: 'hiddenInset',
+    title: 'DoraRead', backgroundColor: '#f7f8f6', titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 22, y: 23 },
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: cloudOrigin ? ['--folio-cloud'] : [] },
   });
@@ -228,7 +228,7 @@ async function createWindow() {
   win.once('ready-to-show', () => win.show());
   if (cloudOrigin) {
     try { await win.loadURL(cloudOrigin + '/'); }
-    catch (error) { win.show(); await dialog.showMessageBox(win, { type: 'error', message: '暂时无法连接云端资料库', detail: '请检查网络后重新打开墨读。文件与评论仍保存在 CVM。', buttons: ['关闭'] }); closing = true; app.quit(); }
+    catch (error) { win.show(); await dialog.showMessageBox(win, { type: 'error', message: '暂时无法连接云端资料库', detail: '请检查网络后重新打开 DoraRead。文件与评论仍保存在 CVM。', buttons: ['关闭'] }); closing = true; app.quit(); }
   } else if (devURL) await win.loadURL(devURL); else await win.loadFile(path.join(__dirname, '../dist/index.html'));
 }
 

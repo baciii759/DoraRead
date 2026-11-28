@@ -30,6 +30,16 @@ interface Props {
   onCurrentAnchor: () => Anchor | null;
 }
 interface LocalDraft { question: string; anchor?: Anchor; anchorVersion?: string; scope: AIScope; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation; edits?: Record<string, AgentEditState> }
+
+interface QueuedAsk {
+  question: string;
+  attachments: ChatAttachment[];
+  context: AIContext;
+  model: string;
+  reasoningEffort: string;
+  skillIds: string[];
+  edit?: { instruction: string; summary: string; previousContent: string; feedback: string[] };
+}
 const cacheKey = (path: string, sessionId: string) => 'folio-chat:' + path + ':' + sessionId;
 const editStatuses = new Set<AgentEditState['status']>(['generating', 'done', 'error', 'stopped', 'applied', 'discarded']);
 const asScope = (value: unknown): AIScope => value === 'selection' || value === 'none' ? value : 'document';
@@ -114,6 +124,8 @@ function ChatConversation(props: ConversationProps) {
   const turnsRef = useRef(turns); turnsRef.current = turns;
   const alive = useRef(true), stickToBottom = useRef(true), fetching = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const queued = useRef<QueuedAsk[]>([]);
+  const [queuedCount, setQueuedCount] = useState(0);
   const posting = useRef(new Set<string>());
   const sequence = useRef<number | null>(null);
   const generating = turns.some(turn => turn.status === 'generating');
@@ -216,7 +228,7 @@ function ChatConversation(props: ConversationProps) {
   }, [turns, props.active]);
 
   async function addFiles(files: File[]) {
-    if(busy || uploading || !files.length) return;
+    if(uploading || !files.length) return;
     if(attachments.length+files.length>8){setError('每次最多发送 8 个附件');return;}
     if(attachments.reduce((size,file)=>size+file.size,0)+files.reduce((size,file)=>size+file.size,0)>maxChatFileBytes){setError('本次附件合计不能超过 18 MiB');return;}
     const active=new AbortController();uploadController.current=active;setUploading(true);props.onRetain(props.session.id,true);setError('');
@@ -226,40 +238,63 @@ function ChatConversation(props: ConversationProps) {
   }
   useEffect(()=>{const dropped=(event:Event)=>{const value=(event as CustomEvent<{path:string;files:File[]}>).detail;if(props.active&&value.path===doc.path)void addFiles(value.files);};window.addEventListener('folio-chat-files',dropped);return()=>window.removeEventListener('folio-chat-files',dropped);},[props.active,doc.path,busy,uploading,attachments]);
   async function ask() {
-    if ((!question.trim() && !attachments.length) || busy || uploading || loading || !catalog?.available || !loaded || controller.current) return;
+    if (uploading || loading || !catalog?.available || !loaded) return;
+    if (!question.trim() && !attachments.length) return;
     if (scope === 'selection' && !anchor) { setError('请先选择正文中的一段文字'); return; }
     if (scope === 'selection' && anchorVersion !== doc.version) { setError('原文已更新，请重新选择文字，或切换为文档全文'); return; }
     if (scope === 'document' && props.dirty) { setError('请先保存源文修改，再结合全文提问或修改文档'); return; }
     const selected = context();
     if (scope !== 'none' && new TextEncoder().encode(selected.anchor.quote).length > 24000) { setError('选中文字较长，请缩小选区后提问'); return; }
     const instruction = question.trim() || '请分析附件：'+attachments.map(file=>file.name).join('、');
-    const history = conversationHistory(turnsRef.current);
     const activeEdit = props.pendingEdit && props.pendingEdit.path === doc.path ? props.pendingEdit : undefined;
-    const baseInstruction = activeEdit ? activeEdit.instruction : instruction;
-    const feedback = activeEdit ? [...activeEdit.feedback, instruction] : [];
+    const payload: QueuedAsk = {
+      question: instruction,
+      attachments,
+      context: selected,
+      model,
+      reasoningEffort,
+      skillIds: skillIds || [],
+      edit: activeEdit ? { instruction: activeEdit.instruction, summary: activeEdit.preview.summary, previousContent: activeEdit.preview.content, feedback: activeEdit.feedback } : undefined,
+    };
+    setQuestion(''); setAttachments([]); setError('');
+    if (controller.current || generating || routingTurn) {
+      queued.current = [...queued.current, payload];
+      setQueuedCount(queued.current.length);
+      return;
+    }
+    await sendAsk(payload);
+  }
+  async function sendAsk(payload: QueuedAsk) {
+    if (!alive.current || controller.current) return;
+    const { question: instruction, attachments: files, context: selected, model: turnModel, reasoningEffort: turnEffort, skillIds: turnSkills, edit } = payload;
+    if (selected.scope === 'selection' && selected.version !== doc.version) { setError('原文已更新，排队的问题已取消，请重新选择文字后再发送'); drainQueue(); return; }
+    if (selected.scope !== 'none' && props.dirty) { setError('请先保存源文修改，再结合全文提问或修改文档'); drainQueue(); return; }
+    const history = conversationHistory(turnsRef.current);
+    const baseInstruction = edit ? edit.instruction : instruction;
+    const feedback = edit ? [...edit.feedback, instruction] : [];
     const active = new AbortController(); controller.current = active;
     let editing = false;
-    let turn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments, sessionId: props.session.id, answer: '', reasoning: '', model, skillIds: skillIds || [], status: 'generating', createdAt: Date.now(), synced: false };
+    let turn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments: files, sessionId: props.session.id, answer: '', reasoning: '', model: turnModel, skillIds: turnSkills, status: 'generating', createdAt: Date.now(), synced: false };
     const turnId = turn.id;
     setRoutingTurn(turnId); setError(''); setActionError('');
-    stickToBottom.current = true; setQuestion(''); setAttachments([]);
+    stickToBottom.current = true;
     setTurns(current => [...current, turn]);
     try {
       const result = await streamAgentTurn({
         context: selected,
         question: instruction,
-        model,
-        reasoningEffort,
+        model: turnModel,
+        reasoningEffort: turnEffort,
         history,
         editorDirty: props.dirty,
         skillIds: turn.skillIds,
-        attachmentIds: attachments.map(file => file.id),
-        ...(activeEdit ? {
-          pendingEdit: { instruction: activeEdit.instruction, summary: activeEdit.preview.summary },
+        attachmentIds: files.map(file => file.id),
+        ...(edit ? {
+          pendingEdit: { instruction: edit.instruction, summary: edit.summary },
           editContext: {
-            previousContent: activeEdit.preview.content,
-            previousSummary: activeEdit.preview.summary,
-            feedback: activeEdit.feedback,
+            previousContent: edit.previousContent,
+            previousSummary: edit.summary,
+            feedback: edit.feedback,
           },
         } : {}),
       }, active.signal, event => {
@@ -302,7 +337,7 @@ function ChatConversation(props: ConversationProps) {
           return;
         }
         setEditStates(current => ({ ...current, [turnId]: { ...current[turnId], status: 'done', preview } }));
-        props.onEditProposal({ turnId, path: preview.path, version: preview.version, instruction: baseInstruction, model, feedback, preview });
+        props.onEditProposal({ turnId, path: preview.path, version: preview.version, instruction: baseInstruction, model: turnModel, feedback, preview });
         turn = { ...turn, status: 'done', answer: preview.summary, usage: result.usage };
         return;
       }
@@ -323,7 +358,15 @@ function ChatConversation(props: ConversationProps) {
       if (controller.current === active) controller.current = null;
       const completed = turn;
       if (alive.current) { setTurns(current => current.map(item => item.id === completed.id ? completed : item)); void syncTurn(completed); } else { void saveChatTurn(completed).catch(()=>{}); }
+      drainQueue();
     }
+  }
+  function drainQueue() {
+    if (!alive.current || controller.current || !queued.current.length) return;
+    const [next, ...rest] = queued.current;
+    queued.current = rest;
+    setQueuedCount(rest.length);
+    setTimeout(() => { if (alive.current && !controller.current) void sendAsk(next); }, 20);
   }
 
   return <section className="ai-chat" aria-label={`与 ${doc.name} 对话`}>
@@ -334,7 +377,7 @@ function ChatConversation(props: ConversationProps) {
       {!turns.length && <div className="chat-empty"><Sparkles size={26}/><h3>边读边问</h3><p>选中正文后点击「提问」，引用这段文字继续聊；也可以直接结合全文提问。</p></div>}
       {turns.map(turn => { const edit = editStates[turn.id]; return <section className="chat-turn" data-chat-turn={turn.id} key={turn.id}>
         <div className="chat-question">{turn.context.commentCitation ? <button className="chat-turn-quote" onClick={()=>props.onLocateComment(turn.context.commentCitation!)} title="定位引用旁注"><Quote size={12}/><span>旁注 · {turn.context.commentCitation.author}：{turn.context.commentCitation.text}</span></button> : turn.context.scope === 'selection' && <button className="chat-turn-quote" onClick={() => props.onLocate(turn.context.anchor)} title="定位到引用文字"><Quote size={12}/><span>{turn.context.anchor.quote}</span></button>}<p>{turn.question}</p>{!!turn.attachments?.length&&<ChatMedia files={turn.attachments} onError={setActionError}/>}</div>
-        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>Folio AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelLabel(turn.model)}>{modelLabel(turn.model)}</small></div></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
+        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>DoraRead AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelLabel(turn.model)}>{modelLabel(turn.model)}</small></div></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
           {edit ? <AgentEditTurn state={edit} active={props.pendingEdit?.turnId === turn.id} onApply={async () => { await props.onApplyEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'applied' } })); }} onDiscard={() => { props.onDiscardEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'discarded' } })); }}/> : <>
             <Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>{routingTurn === turn.id ? '正在判断意图…' : '正在回答当前问题…'}</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
             {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
@@ -345,19 +388,19 @@ function ChatConversation(props: ConversationProps) {
     </div>
     <form className="chat-composer" onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();}}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();event.stopPropagation();void addFiles([...event.dataTransfer.files]);}}} onSubmit={event => { event.preventDefault(); void ask(); }}>
       {(scope === 'selection' || citation) && anchor && <div className="chat-reference"><Quote size={13}/><span>{citation ? <>旁注 · {citation.author}<br/>{citation.text}</> : anchor.quote}</span><IconButton label={citation ? "移除旁注引用" : "移除选区引用"} onClick={() => { setAnchor(undefined); setCitation(undefined); setScope('document'); }}><X size={13}/></IconButton></div>}
-      <ChatMedia files={attachments} onAdd={files=>void addFiles(files)} onRemove={id=>setAttachments(old=>old.filter(file=>file.id!==id))} disabled={busy} uploading={uploading} onError={setError}/>
-      <details className="chat-skills"><summary>使用 Skill <span>{skillIds?.length || 0}</span></summary><div className="ai-skill-chips">{skills.map(skill => <label key={skill.id}><input type="checkbox" checked={skillIds?.includes(skill.id) || false} disabled={busy || (skillIds?.length || 0) >= 8 && !skillIds?.includes(skill.id)} onChange={event => setSkillIds(current => event.target.checked ? [...current || [], skill.id] : current?.filter(id => id !== skill.id))}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">尚未配置 Skill</span>}</div><button type="button" onClick={props.onManageSkills} disabled={busy}><Settings2 size={12}/>管理 Skill</button></details>
       {error && <p className="chat-error" role="alert">{error}</p>}
       {syncError && <div className="chat-error" role="alert"><span>{syncError}。对话草稿已保留在本机。</span><button type="button" onClick={() => void loadHistory()}><RefreshCw size={12}/>重新同步</button></div>}
       {storageError && <p className="chat-error" role="alert">本机草稿空间不足，请复制尚未同步的回答。</p>}
       <div className="chat-input-shell">
+        <ChatMedia files={attachments} onAdd={files=>void addFiles(files)} onRemove={id=>setAttachments(old=>old.filter(file=>file.id!==id))} disabled={uploading || loading || !loaded} uploading={uploading} onError={setError}/>
+        <details className="chat-skills"><summary>使用 Skill <span>{skillIds?.length || 0}</span></summary><div className="ai-skill-chips">{skills.map(skill => <label key={skill.id}><input type="checkbox" checked={skillIds?.includes(skill.id) || false} disabled={(skillIds?.length || 0) >= 8 && !skillIds?.includes(skill.id)} onChange={event => setSkillIds(current => event.target.checked ? [...current || [], skill.id] : current?.filter(id => id !== skill.id))}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">尚未配置 Skill</span>}</div><button type="button" onClick={props.onManageSkills} disabled={busy}><Settings2 size={12}/>管理 Skill</button></details>
         <textarea ref={inputRef} aria-label="AI 对话内容" rows={3} value={question} disabled={loading || !loaded} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={scope === 'selection' ? '针对引用的文字提问，或直接说“删除这段、替换为…”' : scope === 'none' ? '不参考当前文档，像普通 AI 对话一样提问…' : '提问，或直接说“新增二级标题…、删除…、替换…、重排…”'} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
-        <div className="chat-send-row chat-input-status" aria-live="polite">{routingTurn ? <small>Agent 正在判断是回答还是修改文档…</small> : generating ? <small>{turns.some(turn => turn.status === 'generating' && editStates[turn.id]) ? '正在修改文档' : '正在回答当前问题'}</small> : uploading ? <small>正在上传附件</small> : !loaded ? <small>读取云端对话中</small> : pending.length ? <small>对话同步中</small> : props.pendingEdit?.path === doc.path ? <small>有待确认的文档修改，输入即可继续调整或提问</small> : null}</div>
+        <div className="chat-send-row chat-input-status" aria-live="polite">{routingTurn ? <small>Agent 正在判断是回答还是修改文档…</small> : generating ? <small>{turns.some(turn => turn.status === 'generating' && editStates[turn.id]) ? '正在修改文档' : '正在回答当前问题'}</small> : uploading ? <small>正在上传附件</small> : !loaded ? <small>读取云端对话中</small> : pending.length ? <small>对话同步中</small> : props.pendingEdit?.path === doc.path ? <small>有待确认的文档修改，输入即可继续调整或提问</small> : null}{queuedCount > 0 && <small className="chat-queued">已排队 {queuedCount} 条，当前回答结束后自动发送<button type="button" onClick={() => { queued.current = []; setQueuedCount(0); }}>清空</button></small>}</div>
         <div className="chat-input-toolbar">
-          <div className="chat-model-inline"><ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={busy || loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/></div>
+          <div className="chat-model-inline"><ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/></div>
           <div className="chat-input-toolbar-end">
-            <label className="chat-scope-inline"><StyledSelect aria-label="对话参考范围" value={scope} disabled={busy} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
-            <div className="chat-input-buttons">{routingTurn || generating ? <button type="button" className="subtle-button" aria-label={routingTurn ? '停止判断' : '停止生成'} title={routingTurn ? '停止判断' : '停止生成'} onClick={() => controller.current?.abort()}><Square size={14}/></button> : <button type="submit" className="primary-button compact" aria-label="发送" title="发送" disabled={(!question.trim()&&!attachments.length) || busy || uploading || loading || !loaded || !catalog?.available}><Send size={14}/></button>}</div>
+            <label className="chat-scope-inline"><StyledSelect aria-label="对话参考范围" value={scope} disabled={loading || !loaded} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
+            <div className="chat-input-buttons">{(routingTurn || generating) && <button type="button" className="subtle-button" aria-label={routingTurn ? '停止判断' : '停止生成'} title={routingTurn ? '停止判断' : '停止生成'} onClick={() => controller.current?.abort()}><Square size={14}/></button>}<button type="submit" className="primary-button compact" aria-label="发送" title={routingTurn || generating ? '加入队列，当前回答结束后发送' : '发送'} disabled={(!question.trim()&&!attachments.length) || uploading || loading || !loaded || !catalog?.available}><Send size={14}/></button></div>
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-# 墨读 Folio
+# DoraRead
 
 Markdown 阅读与批注工具，提供 macOS App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，两端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
 

@@ -45,6 +45,8 @@ export function renderMarkdown(source: string, assetBase: string): { html: strin
     const rendered = defaultFence(tokens, index, options, env, self);
     return `<div class="code-block"><div class="code-toolbar" data-no-anchor="true"><span>${md.utils.escapeHtml(language || 'TEXT')}</span><button type="button" data-copy-code="true" title="复制代码">复制</button></div>${rendered}</div>`;
   };
+  md.renderer.rules.table_open = () => '<div class="table-scroll"><table>';
+  md.renderer.rules.table_close = () => '</table></div>';
   let raw;
   try { raw = md.render(source); }
   catch { raw = `<pre>${md.utils.escapeHtml(source)}</pre>`; }

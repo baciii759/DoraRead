@@ -205,3 +205,11 @@ body.panel-resizing * { cursor: col-resize !important; }
   [data-platform="web"] .model-picker-meta { font-size: 11px; }
   [data-platform="web"] .model-picker-efforts button { min-height: 44px; font-size: 15px; }
 }
+
+/* Composer: attachments and skills live inside the input shell */
+.chat-input-shell > .chat-media { margin: 2px 4px 0; }
+.chat-input-shell > .chat-skills { margin: 2px 6px 0; }
+.chat-input-status { flex-wrap: wrap; row-gap: 2px; }
+.chat-queued { display: inline-flex; align-items: center; gap: 6px; pointer-events: auto; }
+.chat-queued > button { color: var(--accent); font-size: 9px; text-decoration: underline; }
+.chat-input-buttons { gap: 6px; }
