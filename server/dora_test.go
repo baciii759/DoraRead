@@ -419,6 +419,45 @@ func TestAgentRouteIsToolSpanInExecutionTrace(t *testing.T) {
 	}
 }
 
+func TestDoraReportsStableAgentVersion(t *testing.T) {
+	fixture := newDoraFixture()
+	dora := httptest.NewServer(fixture)
+	defer dora.Close()
+	t.Setenv("DORAEVAL_BASE_URL", dora.URL)
+	t.Setenv("DORAEVAL_PROJECT_ID", "proj_default")
+
+	service, err := configureDoraEval()
+	if err != nil || service == nil {
+		t.Fatal(service, err)
+	}
+	service.traceAsync = false
+	s := testServer(t)
+	s.dora = service
+	trace := s.startAITrace("StableAgent", "input", "")
+	trace.finish("output", nil)
+
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if len(fixture.traces) != 1 {
+		t.Fatalf("expected one trace, got %d", len(fixture.traces))
+	}
+	resourceSpans, _ := fixture.traces[0]["resourceSpans"].([]any)
+	resource, _ := resourceSpans[0].(map[string]any)["resource"].(map[string]any)
+	attributes, _ := resource["attributes"].([]any)
+	version := ""
+	for _, raw := range attributes {
+		attribute := raw.(map[string]any)
+		if attribute["key"] != "service.version" {
+			continue
+		}
+		value, _ := attribute["value"].(map[string]any)
+		version, _ = value["stringValue"].(string)
+	}
+	if version != doraAgentVersion {
+		t.Fatalf("DoraEval agent version must stay stable, got %q", version)
+	}
+}
+
 func TestDoraPromptAndTraceCoverEditAndSupplement(t *testing.T) {
 	tests := []struct {
 		name    string
