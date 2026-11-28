@@ -226,7 +226,7 @@ func (s *Server) conversationsAPI(w http.ResponseWriter, r *http.Request) (any, 
 	if !hexLength(strings.ReplaceAll(turn.ID, "-", ""), 16) || turn.Context.Path != "cloud:"+doc.ID || !hexLength(turn.Context.Version, 32) || turn.CreatedAt <= 0 || turn.CreatedAt > 1<<53 {
 		return nil, fail(400, "对话标识或文档信息无效")
 	}
-	if turn.Status != "done" && turn.Status != "stopped" && turn.Status != "error" || turn.Context.Scope != "selection" && turn.Context.Scope != "document" {
+	if turn.Status != "done" && turn.Status != "stopped" && turn.Status != "error" || !validAIScope(turn.Context.Scope) {
 		return nil, fail(400, "只能同步已完成或已停止的对话")
 	}
 	if strings.TrimSpace(turn.Question) == "" || len(turn.Question) > 12000 || len(turn.Answer) > 128000 || len(turn.Reasoning) > 160000 || len(turn.Model) > 100 || len(turn.SkillIDs) > 8 || len(turn.Context.Anchor.Quote) > 24000 || len(turn.Context.Anchor.Prefix) > 2000 || len(turn.Context.Anchor.Suffix) > 2000 || turn.Context.Anchor.Start < 0 {

@@ -23,7 +23,7 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
   const baseDraftKey = `${context.path}:${context.scope || 'selection'}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`;
   const draftKey = context.sessionId ? baseDraftKey + ':' + context.sessionId + (context.commentCitation ? ':'+context.commentCitation.threadId+':'+(context.commentCitation.messageId||'thread') : '') : baseDraftKey;
   const [draft, setDraft] = useState<Draft>(() => {
-    const empty: Draft = { question: context.initialQuestion || '', answer: '', reasoning: '', asked: '', model: context.initialModel || '', reasoningEffort: context.initialReasoningEffort || '', skillIds: context.initialSkillIds, answerModel: '', history: context.initialHistory || [], attachments: context.initialAttachments || [], status: 'idle', scope: context.scope || 'selection' };
+    const empty: Draft = { question: context.initialQuestion || '', answer: '', reasoning: '', asked: '', model: context.initialModel || '', reasoningEffort: context.initialReasoningEffort || '', skillIds: context.initialSkillIds, answerModel: '', history: context.initialHistory || [], attachments: context.initialAttachments || [], status: 'idle', scope: context.scope === 'document' ? 'document' : 'selection' };
     try {
       const drafts = JSON.parse(localStorage.getItem('folio-ai-drafts') || '{}');
       const value = drafts[draftKey] || ((!context.sessionId || context.isDefaultSession) ? drafts[baseDraftKey] || (context.scope !== 'document' ? drafts[`${context.path}:${context.anchor.start}:${context.anchor.quote.slice(0, 160)}`] : undefined) : undefined);
