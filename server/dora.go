@@ -30,7 +30,6 @@ const (
 
 	defaultDoraPromptSlug  = "folio-reader-system"
 	defaultDoraCacheTTL    = 60 * time.Second
-	doraAgentVersion       = "v1.0"
 	doraTraceOutputLimit   = 64 << 10
 	doraTraceRequestLimit  = 96 << 10
 	doraResourceHTTPClient = 8 * time.Second
@@ -107,13 +106,15 @@ func configureDoraEval() (*DoraEvalService, error) {
 	if token := strings.TrimSpace(os.Getenv("DORAEVAL_API_TOKEN")); token != "" {
 		headers["Authorization"] = "Bearer " + token
 	}
+	version := strings.TrimSpace(appVersion)
+	if buildCommit != "" && buildCommit != "dev" {
+		version += "+" + buildCommit
+	}
 	client := doraeval.NewClient(doraeval.Options{
-		BaseURL:     strings.TrimRight(baseURL, "/"),
-		ProjectID:   projectID,
-		ServiceName: "folio-reader",
-		// DoraEval always evaluates the same long-lived agent. Release builds
-		// must not split its history into a new agent version.
-		AgentVersion: doraAgentVersion,
+		BaseURL:      strings.TrimRight(baseURL, "/"),
+		ProjectID:    projectID,
+		ServiceName:  "folio-reader",
+		AgentVersion: version,
 		Transport:    doraeval.TransportOTLP,
 		Timeout:      doraResourceHTTPClient,
 		CacheTTL:     cacheTTL,
