@@ -146,7 +146,7 @@ func TestDocumentEditStreamsProgressAndChecksVersionAfterGeneration(t *testing.T
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, "event: reasoning\ndata: {\"text\":\"planning\"}\n\n")
 				_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\n", delta)
-				_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+				_, _ = io.WriteString(w, "event: done\ndata: {\"usage\":{\"input_tokens\":800,\"cached_tokens\":600,\"output_tokens\":100}}\n\n")
 			})
 			request := documentEditRequest(input, "新增二级标题")
 			request["stream"] = true
@@ -158,7 +158,7 @@ func TestDocumentEditStreamsProgressAndChecksVersionAfterGeneration(t *testing.T
 				return
 			}
 			body := result.Body.String()
-			if result.Code != 200 || !strings.Contains(body, "event: stage") || !strings.Contains(body, "event: reasoning") || !strings.Contains(body, "event: progress") || !strings.Contains(body, "event: done") {
+			if result.Code != 200 || !strings.Contains(body, "event: stage") || !strings.Contains(body, "event: reasoning") || !strings.Contains(body, "event: progress") || !strings.Contains(body, "event: usage") || !strings.Contains(body, `"cachedTokens":600`) || !strings.Contains(body, "event: done") {
 				t.Fatal(result.Code, body)
 			}
 		})

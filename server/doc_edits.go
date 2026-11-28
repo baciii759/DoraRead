@@ -664,6 +664,7 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 
 	var preview *DocumentEditPreview
 	var lastIssues []supplementValidationIssue
+	var finalUsage aiUsage
 	for attempt := 1; attempt <= maxDocumentEditAttempts; attempt++ {
 		if ctx.Err() != nil {
 			failEdit(fail(504, "文档修改超时，请缩小修改范围后重试"))
@@ -745,6 +746,7 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 			}
 			continue
 		}
+		finalUsage = captured.usage
 		plan, issues := decodeDocumentEditPlan(result)
 		var edited DocumentEditResult
 		if len(issues) == 0 {
@@ -797,6 +799,11 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if input.Stream {
+		if usage, ok := finalUsage.clientPayload(); ok {
+			if err := send("usage", usage); err != nil {
+				return
+			}
+		}
 		_ = send("done", preview)
 		trace.finish(preview.Summary, nil)
 		return

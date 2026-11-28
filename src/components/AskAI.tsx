@@ -3,16 +3,17 @@ import { ArrowLeft, Check, Copy, FilePlus2, Loader2, MessageSquarePlus, RefreshC
 import { Modal, StyledSelect } from './UI';
 import SkillsPanel from './Skills';
 import AISupplement from './AISupplement';
+import CacheUsage from './CacheUsage';
 import ChatMedia from './ChatMedia';
 import ReasoningPanel from './ReasoningPanel';
 import { maxChatFileBytes, uploadChatFile } from '../cloud/chat-media';
 import { folio } from '../platform';
 import { request } from '../cloud/bridge';
-import { streamAnswer, type AIContext, type AIResult, type AISkill, type AITurn, type ModelCatalog, type SupplementPreview, type ChatTurn, type ChatAttachment } from '../cloud/ai';
+import { streamAnswer, type AIContext, type AIResult, type AISkill, type AITurn, type ChatUsage, type ModelCatalog, type SupplementPreview, type ChatTurn, type ChatAttachment } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
 
 type Status = 'idle' | 'generating' | 'done' | 'stopped' | 'error';
-interface Draft { question: string; answer: string; reasoning: string; asked: string; model: string; reasoningEffort: string; answerModel: string; history: AITurn[]; status: Status; scope: 'selection' | 'document'; skillIds?: string[]; attachments?: ChatAttachment[]; answeredAttachments?: ChatAttachment[] }
+interface Draft { question: string; answer: string; reasoning: string; asked: string; model: string; reasoningEffort: string; answerModel: string; usage?: ChatUsage; history: AITurn[]; status: Status; scope: 'selection' | 'document'; skillIds?: string[]; attachments?: ChatAttachment[]; answeredAttachments?: ChatAttachment[] }
 interface Props {
   context: AIContext; readonly: boolean; dirty: boolean; onClose: () => void;
   onComment: (result: AIResult) => Promise<void>; onAppend: (result: AIResult) => Promise<void>;
@@ -110,7 +111,7 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
     setError(''); setCopied(false); setSupplementing(false);
     setDraft(previous => ({ ...previous, answer: '', reasoning: '', asked: question, answerModel: draft.model, history, attachments:[],answeredAttachments:files,status: 'generating' }));
     try {
-      await streamAnswer({ ...context, scope: draft.scope }, question, draft.model, draft.reasoningEffort, history, active.signal, text => {
+      const usage = await streamAnswer({ ...context, scope: draft.scope }, question, draft.model, draft.reasoningEffort, history, active.signal, text => {
         if (controller.current !== active) return;
         answerRef.current += text;turn.answer=answerRef.current;
         if (aliveRef.current) setDraft(previous => ({ ...previous, answer: answerRef.current }));
@@ -121,7 +122,8 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
         if (aliveRef.current) setDraft(previous => ({ ...previous, reasoning: reasoningRef.current }));
       }, draft.skillIds || [],files.map(file=>file.id));
       turn.status='done';
-      if (aliveRef.current && controller.current === active) setDraft(previous => ({ ...previous, status: 'done' }));
+      turn.usage=usage;
+      if (aliveRef.current && controller.current === active) setDraft(previous => ({ ...previous, status: 'done', usage }));
     } catch (error) {
       turn.status=active.signal.aborted?'stopped':'error';
       if (aliveRef.current && controller.current === active) {
@@ -149,7 +151,7 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
       {error && <div className="ai-error" role="alert"><span>{error}</span>{!blocked && <button onClick={() => { if (!catalog?.available) loadModels(); else void ask(); }}><RefreshCw size={13}/>重试</button>}</div>}
       {!!draft.answeredAttachments?.length && <ChatMedia files={draft.answeredAttachments} onError={setError}/>}
       {draft.history.length > 0 && <details className="ai-history"><summary>之前的问答（{draft.history.length}）</summary>{draft.history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p></div>)}</details>}
-      {(draft.answer || draft.reasoning || generating) && <section className="ai-answer"><div className="ai-answer-heading"><span><Sparkles size={15}/>AI 回答</span><span role="status">{generating ? <><Loader2 size={13} className="spin"/>正在生成…</> : draft.status === 'done' ? '回答完成' : '回答未完成'}</span></div><ReasoningPanel text={draft.reasoning} streaming={generating}/><article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: answerHTML }}/></section>}
+      {(draft.answer || draft.reasoning || generating) && <section className="ai-answer"><div className="ai-answer-heading"><span><Sparkles size={15}/>AI 回答</span><span className="ai-answer-meta"><CacheUsage usage={draft.usage}/><span role="status">{generating ? <><Loader2 size={13} className="spin"/>正在生成…</> : draft.status === 'done' ? '回答完成' : '回答未完成'}</span></span></div><ReasoningPanel text={draft.reasoning} streaming={generating}/><article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: answerHTML }}/></section>}
       {draft.answer && <div className="ai-result-actions"><button className="subtle-button" disabled={blocked} onClick={() => { void folio.copy(draft.answer).then(() => setCopied(true)).catch(error => setError((error as Error).message)); }}>{copied ? <Check size={14}/> : <Copy size={14}/>} {copied ? '已复制' : '复制回答'}</button><button className="subtle-button" disabled={blocked || readonly} onClick={() => { void onAppend(result()).catch(error => setError((error as Error).message)); }}><FilePlus2 size={14}/>加入源文草稿</button><button className="subtle-button" disabled={blocked || readonly || draft.status !== 'done'} aria-expanded={supplementing} onClick={() => setSupplementing(value => !value)}><Sparkles size={14}/>补充到文档</button><button className="primary-button" disabled={blocked} onClick={() => { setSaving(true); void onComment(result()).catch(error => setError((error as Error).message)).finally(() => { if (aliveRef.current) setSaving(false); }); }}>{saving ? <Loader2 size={14} className="spin"/> : <MessageSquarePlus size={14}/>}保存为旁注</button></div>}
       {supplementing && draft.status === 'done' && <AISupplement context={context} result={result()} skillIds={draft.skillIds || []} model={draft.answerModel || draft.model} history={[...draft.history.map(turn => ({ question: turn.question, answer: turn.answer })), { question: draft.asked, answer: draft.answer }]} dirty={dirty} onApply={onApply} onBusy={setOrganizing}/>}
     </>}

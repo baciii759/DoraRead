@@ -57,7 +57,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
      res.write('event: delta\ndata: {"text":"尚未完成的回答。"}\n\n');
      const timer = setTimeout(() => res.end('event: done\ndata: {}\n\n'), 30000); res.on('close', () => { canceled++; clearTimeout(timer); }); return;
     }
-    res.end('event: reasoning\ndata: {"text":"已核对相关上下文。"}\n\nevent: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {}\n\n');
+    res.end('event: reasoning\ndata: {"text":"已核对相关上下文。"}\n\nevent: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {"usage":{"input_tokens":4096,"cached_tokens":3072,"output_tokens":128}}\n\n');
    });
    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
    const initialized = spawnSync(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-folio' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
@@ -93,11 +93,11 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
   test('uses multiple selections within one conversation and synchronizes turns across clients and reloads', async ({}, info) => {
    await select(quoteA); await expect(page.getByRole('tab', { name: 'AI 对话', exact: true })).toHaveAttribute('aria-selected','true');
    await chat(page).locator('.chat-skills summary').click(); await chat(page).getByRole('checkbox', { name: '写作规则' }).check(); await chat(page).getByRole('combobox', { name: '对话模型', exact: true }).selectOption('other-model');
-   await ask('解释第一段'); expect(prompts.at(-1).instructions).toContain('CHAT_SKILL_MARKER'); expect(prompts.at(-1).prompt).not.toContain('documentContent'); expect(prompts.at(-1).prompt).not.toContain('仅全文模式发送的背景事实');
+   await ask('解释第一段'); await expect(chat(page).locator('.cache-usage').last()).toHaveText('缓存 75.0%'); expect(prompts.at(-1).instructions).toContain('CHAT_SKILL_MARKER'); expect(prompts.at(-1).prompt).not.toContain('documentContent'); expect(prompts.at(-1).prompt).not.toContain('仅全文模式发送的背景事实');
    await select(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(1); await ask('结合上一轮比较');
    expect(prompts.at(-1).prompt).toContain(quoteA); expect(prompts.at(-1).prompt).toContain(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(2);
    await openAI(peer); await expect(chat(peer).locator('.chat-turn')).toHaveCount(2);
-   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-turn')).toHaveCount(2); await expect(chat(page).getByRole('combobox', { name: '对话模型', exact: true })).toHaveValue('other-model');
+   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-turn')).toHaveCount(2); await expect(chat(page).locator('.cache-usage').first()).toHaveText('缓存 75.0%'); await expect(chat(page).getByRole('combobox', { name: '对话模型', exact: true })).toHaveValue('other-model');
    await page.screenshot({ path: info.outputPath('sidebar-conversation.png'), animations: 'disabled' });
    await api(page, '/api/documents/import', 'POST', { name: '另一份资料.md', content: '# 另一份资料\n\n另一份文档自己的正文。' });
    if (engine.includes('mobile')) { await page.locator('.mobile-navigation').getByRole('button', { name: '阅读', exact: true }).click(); await page.locator('.mobile-navigation').getByRole('button', { name: '书库', exact: true }).click(); }

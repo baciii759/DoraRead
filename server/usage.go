@@ -62,6 +62,20 @@ func (u aiUsage) apply(span *aiTraceSpan, model string) {
 	}
 }
 
+func (u aiUsage) clientPayload() (Object, bool) {
+	usage := u.normalized()
+	if usage.InputTokens <= 0 && usage.CachedTokens <= 0 && usage.OutputTokens <= 0 && usage.TotalTokens <= 0 && usage.ReasoningTokens <= 0 {
+		return nil, false
+	}
+	return Object{
+		"inputTokens":     usage.InputTokens,
+		"cachedTokens":    usage.CachedTokens,
+		"outputTokens":    usage.OutputTokens,
+		"totalTokens":     usage.TotalTokens,
+		"reasoningTokens": usage.ReasoningTokens,
+	}, true
+}
+
 type aiStreamEvent struct {
 	Text    string   `json:"text"`
 	Message string   `json:"message"`

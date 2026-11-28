@@ -14,3 +14,15 @@ func TestAIUsageNormalizesProviderFields(t *testing.T) {
 		t.Fatalf("total-only usage must not invent a provider split: %#v", onlyTotal)
 	}
 }
+
+func TestAIUsageClientPayloadUsesFrontendFieldNames(t *testing.T) {
+	usage := aiUsage{InputTokens: 4096, OutputTokens: 128, TotalTokens: 4224}
+	usage.InputTokensDetails.CachedTokens = 3072
+	payload, ok := usage.clientPayload()
+	if !ok || payload["inputTokens"] != 4096 || payload["cachedTokens"] != 3072 || payload["outputTokens"] != 128 || payload["totalTokens"] != 4224 {
+		t.Fatalf("unexpected client usage payload: %#v", payload)
+	}
+	if payload, ok := (aiUsage{}).clientPayload(); ok || payload != nil {
+		t.Fatalf("empty usage must not be emitted: %#v", payload)
+	}
+}
