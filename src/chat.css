@@ -175,6 +175,10 @@ body.panel-resizing * { cursor: col-resize !important; }
 .model-picker-trigger > svg { flex: none; color: var(--muted); }
 .model-picker-trigger-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .model-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-provider-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--line); }
+.model-provider-icon.is-openai { background: #fff; color: #111; }
+.model-provider-icon.is-deepseek { background: #4d6bfe; border-color: #4d6bfe; color: #fff; }
+.model-provider-icon.is-other { background: var(--surface-hover); color: var(--muted); }
 .model-picker-effort-pill { flex: none; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 9px; line-height: 1.5; }
 .model-picker-menu { position: fixed; z-index: 220; max-height: min(55vh, 430px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); color: var(--text); }
 .model-picker-list { max-height: min(55vh, 430px); overflow: auto; padding: 6px; }
