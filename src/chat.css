@@ -52,10 +52,8 @@ body.panel-resizing * { cursor: col-resize !important; }
 .chat-reference .icon-button { width: 23px; height: 23px; }
 .chat-compose-options { display: flex; gap: 10px; margin-top: 10px; }
 .chat-compose-options > label { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
-.chat-compose-options > label:first-child { flex: 1.4; }
 .chat-compose-options select { min-height: 36px; padding-block: 7px; font-size: 11px; }
-.chat-model-meta { color: var(--muted); font-size: 9px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-reasoning { flex: 0.9; }
+.chat-model-field { display: flex; flex: 1.4; flex-direction: column; min-width: 0; gap: 6px; color: var(--muted); font-size: 9px; }
 .chat-skills { font-size: 10px; color: var(--secondary); margin-top: 12px; }
 .chat-skills summary { cursor: pointer; padding: 3px 0; }
 .chat-skills summary > span { color: var(--accent); margin-left: 3px; }
@@ -158,4 +156,37 @@ body.panel-resizing * { cursor: col-resize !important; }
  [data-platform="web"] .chat-attach-button { min-height:38px;font-size:12px; }
  [data-platform="web"] .chat-file .icon-button { width:32px;height:36px; }
  [data-platform="web"] .chat-file>button>span { max-width:160px; }
+}
+
+.model-picker { position: relative; min-width: 0; }
+.model-picker-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--text); font-size: 11px; text-align: left; }
+.model-picker-trigger:disabled { opacity: 0.6; cursor: not-allowed; }
+.model-picker-trigger > svg { flex: none; color: var(--muted); }
+.model-picker-trigger-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.model-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-picker-effort-pill { flex: none; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 9px; line-height: 1.5; }
+.model-picker-menu { position: fixed; z-index: 220; max-height: min(55vh, 430px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); color: var(--text); }
+.model-picker-list { max-height: min(55vh, 430px); overflow: auto; padding: 6px; }
+.model-picker-row { display: flex; align-items: stretch; border-radius: 7px; }
+.model-picker-row:hover, .model-picker-row.is-selected { background: var(--surface-hover); }
+.model-picker-model { flex: 1; min-width: 0; padding: 9px 8px 8px 11px; border-radius: 7px; text-align: left; }
+.model-picker-model-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.model-picker-model-main > svg { flex: none; color: var(--accent); }
+.model-picker-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--strong); font-size: 12px; }
+.model-picker-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 9px; }
+.model-picker-effort-toggle { display: grid; place-items: center; width: 34px; border-radius: 7px; color: var(--muted); }
+.model-picker-effort-toggle:hover, .model-picker-effort-toggle.is-open { color: var(--accent); background: var(--accent-soft); }
+.model-picker-efforts { position: absolute; left: calc(100% + 6px); width: 150px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+.model-picker-efforts.is-flipped { left: auto; right: calc(100% + 6px); }
+.model-picker-efforts-title { display: block; padding: 6px 8px 7px; color: var(--muted); font-size: 9px; }
+.model-picker-efforts button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 9px; border-radius: 6px; color: var(--secondary); font-size: 11px; text-align: left; }
+.model-picker-efforts button:hover { color: var(--accent); background: var(--surface-hover); }
+.model-picker-efforts button > svg { color: var(--accent); }
+.model-picker-empty { padding: 16px; color: var(--muted); font-size: 11px; text-align: center; }
+
+@media (max-width: 900px) {
+  [data-platform="web"] .model-picker-trigger { min-height: 44px; font-size: 16px; }
+  [data-platform="web"] .model-picker-model-name { font-size: 16px; }
+  [data-platform="web"] .model-picker-meta { font-size: 11px; }
+  [data-platform="web"] .model-picker-efforts button { min-height: 44px; font-size: 15px; }
 }
