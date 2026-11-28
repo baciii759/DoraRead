@@ -78,6 +78,10 @@ type AgentEditContext struct {
 	Feedback        []string `json:"feedback,omitempty"`
 }
 
+func validAIScope(scope string) bool {
+	return scope == "selection" || scope == "document" || scope == "none"
+}
+
 // normalizeEffort accepts both the gateway's snake_case field and the
 // camelCase field used by older desktop builds, rejecting conflicting values.
 func (input *AIInput) normalizeEffort() error {
@@ -360,11 +364,11 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 	if input.Scope == "" {
 		input.Scope = "selection"
 	}
-	if input.Scope != "selection" && input.Scope != "document" {
+	if !validAIScope(input.Scope) {
 		sendError(400, "请选择有效的提问范围")
 		return
 	}
-	if input.Question == "" || len(input.Question) > 12000 || strings.TrimSpace(input.Anchor.Quote) == "" || len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 || len(input.History) > 8 {
+	if input.Question == "" || len(input.Question) > 12000 || (input.Scope != "none" && strings.TrimSpace(input.Anchor.Quote) == "") || len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 || len(input.History) > 8 {
 		sendError(400, "请选择一段文字，问题与选区请保持在允许长度内")
 		return
 	}
@@ -398,7 +402,7 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 	var citation *CommentCitation
 	if err == nil {
 		title = doc.Title
-		if doc.Version != input.Version {
+		if input.Scope != "none" && doc.Version != input.Version {
 			err = fail(409, "原文已更新，请重新选择文字后提问")
 		}
 		if err == nil && input.Scope == "document" {
@@ -409,7 +413,7 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 			}
 			fullContent = string(content)
 		}
-		if err == nil {
+		if err == nil && input.Scope != "none" {
 			citation, err = s.resolveCommentCitation(doc, input.CommentCitation)
 		}
 		if err == nil {
@@ -417,7 +421,9 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 		}
 	}
 	s.mu.Unlock()
-	if err == nil {
+	if err == nil && input.Scope == "none" {
+		documentSpan.End("document not referenced", nil)
+	} else if err == nil {
 		documentSpan.End(fmt.Sprintf("%s, %d bytes", title, len(fullContent)), nil)
 	} else {
 		documentSpan.End("", err)
@@ -448,9 +454,15 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 		}
 	}
 	// The selected passage is quoted data, separate from the user's actual question.
-	data := Object{"documentTitle": title, "selectedText": input.Anchor.Quote, "before": input.Anchor.Prefix, "after": input.Anchor.Suffix, "previousQuestions": input.History}
-	if citation != nil {
-		data["commentCitation"] = citation
+	data := Object{"previousQuestions": input.History}
+	if input.Scope != "none" {
+		data["documentTitle"] = title
+		data["selectedText"] = input.Anchor.Quote
+		data["before"] = input.Anchor.Prefix
+		data["after"] = input.Anchor.Suffix
+		if citation != nil {
+			data["commentCitation"] = citation
+		}
 	}
 	if len(files) > 0 {
 		available := []ChatAttachment{}
@@ -467,7 +479,11 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 	encoder := json.NewEncoder(&passage)
 	encoder.SetEscapeHTML(false)
 	_ = encoder.Encode(data)
-	prompt := "引用资料：\n" + passage.String() + "\n\n用户本次提问：\n" + input.Question
+	referenceLabel := "引用资料：\n"
+	if input.Scope == "none" {
+		referenceLabel = "对话资料：\n"
+	}
+	prompt := referenceLabel + passage.String() + "\n\n用户本次提问：\n" + input.Question
 	timeout := 180 * time.Second
 	if len(files) > 0 {
 		timeout = 360 * time.Second

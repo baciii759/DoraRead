@@ -6,8 +6,9 @@ export interface ChatUsage {
   inputTokens: number; cachedTokens: number;
   outputTokens?: number; totalTokens?: number; reasoningTokens?: number;
 }
-export interface AIReference { anchor: Anchor; scope: 'selection' | 'document'; nonce: number; version: string; commentCitation?: CommentCitation }
-export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: 'selection' | 'document'; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
+export type AIScope = 'selection' | 'document' | 'none';
+export interface AIReference { anchor: Anchor; scope: AIScope; nonce: number; version: string; commentCitation?: CommentCitation }
+export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: AIScope; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
 export interface AITurn { question: string; answer: string; attachmentIds?: string[] }
 export interface AIResult { question: string; answer: string; model: string; complete: boolean }
 export interface ModelDetail {

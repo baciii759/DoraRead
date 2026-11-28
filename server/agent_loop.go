@@ -30,10 +30,10 @@ func validateAIInput(input *AIInput) error {
 	if input.Scope == "" {
 		input.Scope = "selection"
 	}
-	if input.Scope != "selection" && input.Scope != "document" {
+	if !validAIScope(input.Scope) {
 		return fail(400, "请选择有效的提问范围")
 	}
-	if input.Question == "" || len(input.Question) > 12000 || strings.TrimSpace(input.Anchor.Quote) == "" ||
+	if input.Question == "" || len(input.Question) > 12000 || (input.Scope != "none" && strings.TrimSpace(input.Anchor.Quote) == "") ||
 		len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 || len(input.History) > 8 {
 		return fail(400, "请选择一段文字，问题与选区请保持在允许长度内")
 	}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Expand, History, Loader2, MessageSquarePlus, Plus, Quote, RefreshCw, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
 import type { Anchor, ReaderDocument } from '../types';
 import { request } from '../cloud/bridge';
-import { streamAgentTurn, type AIContext, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit } from '../cloud/ai';
+import { streamAgentTurn, type AIContext, type AIScope, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
 import { folio } from '../platform';
 import { IconButton, StyledSelect } from './UI';
@@ -28,9 +28,10 @@ interface Props {
   onLocate: (anchor: Anchor) => void;
   onCurrentAnchor: () => Anchor | null;
 }
-interface LocalDraft { question: string; anchor?: Anchor; anchorVersion?: string; scope: 'selection' | 'document'; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation; edits?: Record<string, AgentEditState> }
+interface LocalDraft { question: string; anchor?: Anchor; anchorVersion?: string; scope: AIScope; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation; edits?: Record<string, AgentEditState> }
 const cacheKey = (path: string, sessionId: string) => 'folio-chat:' + path + ':' + sessionId;
 const editStatuses = new Set<AgentEditState['status']>(['generating', 'done', 'error', 'stopped', 'applied', 'discarded']);
+const asScope = (value: unknown): AIScope => value === 'selection' || value === 'none' ? value : 'document';
 function cachedEditStates(states: Record<string, AgentEditState>) {
   return Object.fromEntries(Object.entries(states).map(([turnId, state]) => [turnId, state.preview ? { ...state, preview: { ...state.preview, content: '' } } : state]));
 }
@@ -52,7 +53,7 @@ function restore(path: string, session: ChatSession): LocalDraft {
     const cached = JSON.parse(own || legacy || 'null');
     if (!cached || typeof cached.question !== 'string' || !Array.isArray(cached.pending)) return { ...empty, pending: pendingChatTurns(path,session.id) };
     const pending = cached.pending.filter((turn: ChatTurn) => turn?.context?.path === path && (!turn.sessionId || turn.sessionId === session.id) && typeof turn.id === 'string' && typeof turn.question === 'string' && typeof turn.answer === 'string').map((turn: ChatTurn) => ({ ...turn, sessionId: session.id, synced: false, status: turn.status === 'generating' ? 'stopped' : turn.status }));
-    return { ...empty, ...cached, edits: restoredEditStates(cached.edits), pending: [...new Map([...pending,...pendingChatTurns(path,session.id)].map(turn=>[turn.id,turn])).values()] };
+    return { ...empty, ...cached, scope: asScope(cached.scope), edits: restoredEditStates(cached.edits), pending: [...new Map([...pending,...pendingChatTurns(path,session.id)].map(turn=>[turn.id,turn])).values()] };
   } catch { return { ...empty, pending: pendingChatTurns(path,session.id) }; }
 }
 interface ConversationProps extends Props {
@@ -84,7 +85,7 @@ function ChatConversation(props: ConversationProps) {
   const [question, setQuestion] = useState(initial.question);
   const [anchor, setAnchor] = useState<Anchor | undefined>(initial.anchor);
   const [anchorVersion, setAnchorVersion] = useState(initial.anchorVersion || doc.version);
-  const [scope, setScope] = useState<'selection' | 'document'>(initial.scope);
+  const [scope, setScope] = useState<AIScope>(initial.scope);
   const [model, setModel] = useState(initial.model);
   const [reasoningEffort, setReasoningEffort] = useState(initial.reasoningEffort);
   const [skillIds, setSkillIds] = useState<string[] | undefined>(initial.skillIds);
@@ -126,7 +127,7 @@ function ChatConversation(props: ConversationProps) {
     const badges = [detail?.multimodal ? '多模态' : '', detail?.context_label || ''].filter(Boolean);
     return badges.length ? `${name} · ${badges.join(' · ')}` : name;
   };
-  const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, documentVersion: doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: citation, anchor: (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
+  const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, documentVersion: doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: scope === 'none' ? undefined : citation, anchor: scope === 'none' ? { quote: '', start: 0, prefix: '', suffix: '' } : (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
 
   useEffect(() => {
     if (reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
@@ -234,7 +235,7 @@ function ChatConversation(props: ConversationProps) {
     if (scope === 'selection' && anchorVersion !== doc.version) { setError('原文已更新，请重新选择文字，或切换为文档全文'); return; }
     if (scope === 'document' && props.dirty) { setError('请先保存源文修改，再结合全文提问或修改文档'); return; }
     const selected = context();
-    if (new TextEncoder().encode(selected.anchor.quote).length > 24000) { setError('选中文字较长，请缩小选区后提问'); return; }
+    if (scope !== 'none' && new TextEncoder().encode(selected.anchor.quote).length > 24000) { setError('选中文字较长，请缩小选区后提问'); return; }
     const instruction = question.trim() || '请分析附件：'+attachments.map(file=>file.name).join('、');
     const history = conversationHistory(turnsRef.current);
     const activeEdit = props.pendingEdit && props.pendingEdit.path === doc.path ? props.pendingEdit : undefined;
@@ -349,13 +350,13 @@ function ChatConversation(props: ConversationProps) {
     <form className="chat-composer" onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();}}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();event.stopPropagation();void addFiles([...event.dataTransfer.files]);}}} onSubmit={event => { event.preventDefault(); void ask(); }}>
       {(scope === 'selection' || citation) && anchor && <div className="chat-reference"><Quote size={13}/><span>{citation ? <>旁注 · {citation.author}<br/>{citation.text}</> : anchor.quote}</span><IconButton label={citation ? "移除旁注引用" : "移除选区引用"} onClick={() => { setAnchor(undefined); setCitation(undefined); setScope('document'); }}><X size={13}/></IconButton></div>}
       <ChatMedia files={attachments} onAdd={files=>void addFiles(files)} onRemove={id=>setAttachments(old=>old.filter(file=>file.id!==id))} disabled={busy} uploading={uploading} onError={setError}/>
-      <div className="chat-compose-options"><label><span>回答模型</span><StyledSelect aria-label="对话模型" disabled={busy || loading || !catalog?.available} value={model} onChange={event => { setModel(event.target.value); setReasoningEffort(''); }}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(id => <option key={id} value={id}>{modelOptionLabel(id)}</option>)}</StyledSelect>{selectedDetail && <small className="chat-model-meta">{[selectedDetail.multimodal ? '🖼️ 多模态' : '', selectedDetail.context_label || ''].filter(Boolean).join(' · ') || '—'}</small>}</label>{reasoningOptions.length > 0 && <label className="chat-reasoning"><span>推理强度</span><StyledSelect aria-label="推理强度" disabled={busy || loading} value={reasoningEffort} onChange={event => setReasoningEffort(event.target.value)}><option value="">默认</option>{reasoningOptions.map(effort => <option key={effort} value={effort}>{effort}</option>)}</StyledSelect></label>}<label><span>参考范围</span><StyledSelect aria-label="对话参考范围" value={scope} disabled={busy} onChange={event => setScope(event.target.value as typeof scope)}><option value="document">文档全文</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label></div>
+      <div className="chat-compose-options"><label><span>回答模型</span><StyledSelect aria-label="对话模型" disabled={busy || loading || !catalog?.available} value={model} onChange={event => { setModel(event.target.value); setReasoningEffort(''); }}>{!catalog?.models.length && <option value="">{loading ? '读取模型中…' : '暂不可用'}</option>}{catalog?.models.map(id => <option key={id} value={id}>{modelOptionLabel(id)}</option>)}</StyledSelect>{selectedDetail && <small className="chat-model-meta">{[selectedDetail.multimodal ? '🖼️ 多模态' : '', selectedDetail.context_label || ''].filter(Boolean).join(' · ') || '—'}</small>}</label>{reasoningOptions.length > 0 && <label className="chat-reasoning"><span>推理强度</span><StyledSelect aria-label="推理强度" disabled={busy || loading} value={reasoningEffort} onChange={event => setReasoningEffort(event.target.value)}><option value="">默认</option>{reasoningOptions.map(effort => <option key={effort} value={effort}>{effort}</option>)}</StyledSelect></label>}<label><span>参考范围</span><StyledSelect aria-label="对话参考范围" value={scope} disabled={busy} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label></div>
       <details className="chat-skills"><summary>使用 Skill <span>{skillIds?.length || 0}</span></summary><div className="ai-skill-chips">{skills.map(skill => <label key={skill.id}><input type="checkbox" checked={skillIds?.includes(skill.id) || false} disabled={busy || (skillIds?.length || 0) >= 8 && !skillIds?.includes(skill.id)} onChange={event => setSkillIds(current => event.target.checked ? [...current || [], skill.id] : current?.filter(id => id !== skill.id))}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">尚未配置 Skill</span>}</div><button type="button" onClick={props.onManageSkills} disabled={busy}><Settings2 size={12}/>管理 Skill</button></details>
       {error && <p className="chat-error" role="alert">{error}</p>}
       {syncError && <div className="chat-error" role="alert"><span>{syncError}。对话草稿已保留在本机。</span><button type="button" onClick={() => void loadHistory()}><RefreshCw size={12}/>重新同步</button></div>}
       {storageError && <p className="chat-error" role="alert">本机草稿空间不足，请复制尚未同步的回答。</p>}
       <div className="chat-input-shell">
-        <textarea ref={inputRef} aria-label="AI 对话内容" rows={3} value={question} disabled={loading || !loaded} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={scope === 'selection' ? '针对引用的文字提问，或直接说“删除这段、替换为…”' : '提问，或直接说“新增二级标题…、删除…、替换…、重排…”'} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
+        <textarea ref={inputRef} aria-label="AI 对话内容" rows={3} value={question} disabled={loading || !loaded} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={scope === 'selection' ? '针对引用的文字提问，或直接说“删除这段、替换为…”' : scope === 'none' ? '不参考当前文档，像普通 AI 对话一样提问…' : '提问，或直接说“新增二级标题…、删除…、替换…、重排…”'} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void ask(); } }}/>
         <div className="chat-send-row chat-input-status" aria-live="polite">{routingTurn ? <small>Agent 正在判断是回答还是修改文档…</small> : generating ? <small>{turns.some(turn => turn.status === 'generating' && editStates[turn.id]) ? '正在修改文档' : '正在回答当前问题'}</small> : uploading ? <small>正在上传附件</small> : !loaded ? <small>读取云端对话中</small> : pending.length ? <small>对话同步中</small> : props.pendingEdit?.path === doc.path ? <small>有待确认的文档修改，输入即可继续调整或提问</small> : null}</div>
         <div className="chat-input-buttons">{routingTurn || generating ? <button type="button" className="subtle-button" onClick={() => controller.current?.abort()}><Square size={13}/>{routingTurn ? '停止判断' : '停止生成'}</button> : <button type="submit" className="primary-button compact" disabled={(!question.trim()&&!attachments.length) || busy || uploading || loading || !loaded || !catalog?.available}><Send size={14}/>发送</button>}</div>
       </div>

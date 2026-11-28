@@ -77,6 +77,11 @@ func decodeAgentRouteDecision(value []byte) (string, error) {
 // Agent loop. It records a TOOL Span inside the caller's trace and never starts
 // or flushes a trace of its own.
 func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AIInput) (string, error) {
+	if input.Scope == "none" {
+		span := trace.startSpan(doraeval.SpanTool, "route_question", input.Question)
+		span.End(agentRouteAnswerExample, nil)
+		return "answer", nil
+	}
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	title := ""
