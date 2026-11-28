@@ -273,7 +273,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !s.authenticated(r) {
-			jsonResponse(w, 401, Object{"error": "请先登录墨读"})
+			jsonResponse(w, 401, Object{"error": "请先登录 DoraRead"})
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/ai/") {

@@ -226,7 +226,7 @@ export function createCloudBridge(native?: Native): Native {
       const [file] = await chooseFiles('.json'); if (!file) return null;
       if (file.size > 8 * 1024 * 1024) throw new Error('批注文件过大');
       const value = JSON.parse(await file.text());
-      if (value.format !== 'folio-annotations' || value.version !== 1 || !value.state) throw new Error('这不是墨读批注文件');
+      if (value.format !== 'folio-annotations' || value.version !== 1 || !value.state) throw new Error('这不是 DoraRead 批注文件');
       const doc = await bridge.refresh(path);
       if (value.documentHash !== doc.version && !confirm('文档内容与导出时不同，是否继续导入并尝试定位引文？')) return null;
       const merge = <T extends { id: string }>(base: T[], next: T[]) => [...base.filter(a => !next.some(b => a.id === b.id)), ...next];
