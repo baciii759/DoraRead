@@ -44,7 +44,7 @@ body.panel-resizing * { cursor: col-resize !important; }
 .chat-turn-actions > button:disabled { opacity: 1; color: var(--muted); background: var(--panel); }
 .chat-composer { flex-shrink: 0; overflow: auto; max-height: 58%; border-top: 1px solid var(--line); padding: 12px 15px 10px; background: var(--paper); }
 .chat-input-shell { position: relative; }
-.chat-input-shell > textarea { display: block; width: 100%; min-height: 112px; max-height: 220px; resize: vertical; padding: 10px 112px 44px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font-size: 13px; line-height: 1.7; }
+.chat-input-shell > textarea { display: block; width: 100%; min-height: 112px; max-height: 220px; resize: vertical; padding: 10px 54px 44px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font-size: 13px; line-height: 1.7; }
 .chat-input-shell > textarea:focus { border-color: var(--accent); }
 .chat-reference { display: flex; align-items: flex-start; gap: 7px; border-left: 2px solid var(--accent); color: var(--secondary); padding: 7px 5px 7px 9px; margin-bottom: 10px; background: var(--accent-soft); border-radius: 0 6px 6px 0; }
 .chat-reference > svg { margin-top: 4px; }
@@ -60,11 +60,11 @@ body.panel-resizing * { cursor: col-resize !important; }
 .chat-skills > button { display: inline-flex; align-items: center; gap: 5px; margin-top: 10px; color: var(--accent); }
 .chat-skills .ai-skill-chips { max-height: 130px; overflow: auto; }
 .chat-send-row { display: flex; align-items: center; gap: 8px; }
-.chat-input-status { position: absolute; left: 12px; right: 116px; bottom: 12px; min-width: 0; pointer-events: none; }
+.chat-input-status { position: absolute; left: 12px; right: 54px; bottom: 12px; min-width: 0; pointer-events: none; }
 .chat-send-row > small { overflow: hidden; font-size: 9px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .chat-send-row button { min-height: 36px; }
 .chat-input-buttons { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; }
-.chat-input-buttons > button { min-height: 36px; padding-inline: 12px; }
+.chat-input-buttons > button { width: 36px; min-height: 36px; padding: 0; justify-content: center; border-radius: 8px; }
 .chat-error { font-size: 11px; line-height: 1.8; color: var(--danger); margin-top: 10px; overflow-wrap: anywhere; }
 .chat-error > button { display: inline-flex; align-items: center; gap: 5px; margin-left: 5px; color: var(--accent); }
 .chat-load-more { display: block; margin: 0 auto 15px; color: var(--accent); font-size: 11px; padding: 7px; }
@@ -79,13 +79,13 @@ body.panel-resizing * { cursor: col-resize !important; }
   [data-platform="web"] .right-panel-tabs { gap: 22px; }
   [data-platform="web"] .right-panel-tabs > button { min-height: 48px; font-size: 14px; }
   [data-platform="web"] .chat-composer { padding: 12px 14px 10px; }
-  [data-platform="web"] .chat-input-shell > textarea { min-height: 126px; padding-right: 124px; padding-bottom: 56px; font-size: 16px; }
+  [data-platform="web"] .chat-input-shell > textarea { min-height: 126px; padding-right: 62px; padding-bottom: 56px; font-size: 16px; }
   [data-platform="web"] .chat-compose-options select { font-size: 16px; min-height: 44px; }
   [data-platform="web"] .chat-reference .icon-button { width: 32px; height: 32px; }
   [data-platform="web"] .chat-turn-actions > button { min-height: 44px; font-size: 11px; }
   [data-platform="web"] .chat-input-buttons { right: 7px; bottom: 7px; }
-  [data-platform="web"] .chat-input-buttons > button { min-height: 44px; padding-inline: 14px; }
-  [data-platform="web"] .chat-input-status { left: 13px; right: 128px; bottom: 14px; }
+  [data-platform="web"] .chat-input-buttons > button { width: 44px; min-height: 44px; padding: 0; }
+  [data-platform="web"] .chat-input-status { left: 13px; right: 60px; bottom: 14px; }
   [data-platform="web"] .chat-skills { font-size: 12px; }
   [data-platform="web"] .chat-skills > button { min-height: 36px; }
   [data-platform="web"] .chat-response .chat-answer { font-size: 14px; }
