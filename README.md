@@ -13,6 +13,14 @@ Markdown 阅读与批注工具，提供 macOS App 和 Web 版。文件正文、�
 
 App 从不入库的本机配置读取 HTTPS 服务地址。迁移后的本机已保存登录会话；在其他 Mac 或浏览器首次使用时，需要登录。
 
+## MCP 接口
+
+DoraRead 通过 Model Context Protocol 暴露资料库，供 Claude、Codex 等 MCP 客户端拉取文档。端点位于 `FOLIO_ORIGIN` 下的 `/mcp`（Streamable HTTP，JSON-RPC）。
+
+- 工具：`list_documents` 列出全部文档，`get_document` 按 id 拉取 Markdown 正文，`search_documents` 在名称、标题与正文中搜索。
+- 鉴权：登录后访问 `GET /api/mcp/token` 获取长期 Bearer Token，也可直接使用浏览器会话 Cookie。
+- 在客户端中配置为远程 HTTP 服务器，URL 填 `https://你的域名/mcp`，请求头带 `Authorization: Bearer <token>`。
+
 ## 手机阅读
 
 在手机浏览器打开同一个 Web 地址，使用原账号登录。手机和平板窄屏使用底部的「书库、目录、阅读、旁注、AI 对话、设置」导航。书库、旁注和 AI 对话以面板展开，点击关闭、遮罩或「阅读」返回正文；选择目录标题、书签或评论引文后会定位到正文。

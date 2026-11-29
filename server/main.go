@@ -251,6 +251,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	if r.URL.Path == "/mcp" {
+		s.serveMCP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != "GET" && r.Method != "HEAD" {
@@ -725,6 +729,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	switch r.URL.Path {
 	case "/api/auth":
 		return Object{"username": s.account.Username}, nil
+	case "/api/mcp/token":
+		if r.Method != "GET" {
+			return nil, fail(405, "请求方法不支持")
+		}
+		return Object{"token": s.mcpToken(), "server": "DoraRead", "url": s.origin + "/mcp"}, nil
 	case "/api/logout":
 		http.SetCookie(w, &http.Cookie{Name: "folio_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 		return Object{"ok": true}, nil
