@@ -86,31 +86,31 @@ func TestMCPToolCalls(t *testing.T) {
 	_ = json.Unmarshal(imported.Body.Bytes(), &doc)
 	id := doc["path"].(string)[6:]
 	headers := map[string]string{"Authorization": "Bearer " + s.mcpToken()}
-	callRPC := func(method string, params string) Object {
+	callTool := func(name string, arguments any) Object {
 		t.Helper()
-		body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `"` + params + `}`
-		resp := decodeRPC(t, mcpPost(t, s, body, headers))
+		body, _ := json.Marshal(Object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": Object{"name": name, "arguments": arguments}})
+		resp := decodeRPC(t, mcpPost(t, s, string(body), headers))
 		if resp.Error != nil {
-			t.Fatalf("%s failed: %#v", method, resp.Error)
+			t.Fatalf("%s failed: %#v", name, resp.Error)
 		}
 		return resp.Result.(Object)
 	}
-	list := callRPC("tools/call", `,"params":{"name":"list_documents","arguments":{}}}`)
+	list := callTool("list_documents", Object{})
 	content := list["content"].([]any)[0].(Object)["text"].(string)
 	if !strings.Contains(content, "资料.md") || !strings.Contains(content, id) {
 		t.Fatalf("list_documents missing document: %s", content)
 	}
-	get := callRPC("tools/call", `,"params":{"name":"get_document","arguments":{"id":"`+id+`"}}}`)
+	get := callTool("get_document", Object{"id": id})
 	text := get["content"].([]any)[0].(Object)["text"].(string)
 	if text != "# 标题\n\n正文里有唯一关键词「量子阅读」。" {
 		t.Fatalf("get_document returned wrong content: %q", text)
 	}
-	search := callRPC("tools/call", `,"params":{"name":"search_documents","arguments":{"query":"量子阅读"}}}`)
+	search := callTool("search_documents", Object{"query": "量子阅读"})
 	searchText := search["content"].([]any)[0].(Object)["text"].(string)
 	if !strings.Contains(searchText, "资料.md") || !strings.Contains(searchText, "snippet") {
 		t.Fatalf("search_documents returned wrong result: %s", searchText)
 	}
-	missing := callRPC("tools/call", `,"params":{"name":"get_document","arguments":{"id":"不存在"}}}`)
+	missing := callTool("get_document", Object{"id": "不存在"})
 	if missing["isError"] != true {
 		t.Fatalf("missing document should be a tool error: %#v", missing)
 	}
