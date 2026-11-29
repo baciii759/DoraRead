@@ -78,7 +78,7 @@ func TestMCPInitializeAndTools(t *testing.T) {
 
 func TestMCPToolCalls(t *testing.T) {
 	s := testServer(t)
-	imported := call(t, s, "POST", "/api/documents/import", Object{"name": "资料.md", "content": "# 标题\n\n正文里有唯一关键词「量子阅读」。", "state": state()}, true)
+	imported := call(t, s, "POST", "/api/documents/import", Object{"name": "资料.md", "content": "# 标题\n\n正文里有唯一关键词「量子阅读」。"}, true)
 	if imported.Code != 200 {
 		t.Fatalf("import failed: %s", imported.Body.String())
 	}
