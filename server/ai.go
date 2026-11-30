@@ -45,6 +45,7 @@ type AIModelDetail struct {
 	ReasoningEffort []string `json:"reasoning_effort,omitempty"`
 }
 type AIAnchor struct {
+	Page   int    `json:"page,omitempty"`
 	Quote  string `json:"quote"`
 	Prefix string `json:"prefix"`
 	Suffix string `json:"suffix"`
@@ -55,6 +56,7 @@ type AITurn struct {
 	AttachmentIDs []string `json:"attachmentIds,omitempty"`
 }
 type AIInput struct {
+	MCPIDs          []string   `json:"mcpIds,omitempty"`
 	ContextMode     string     `json:"contextMode,omitempty"`
 	ContextDetails  bool       `json:"contextDetails,omitempty"`
 	TruncateHistory bool       `json:"truncateHistory,omitempty"`
@@ -359,6 +361,10 @@ func (a *AIBridge) models(ctx context.Context) (AIModels, error) {
 	return catalog, nil
 }
 func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/ai/mcp" || strings.HasPrefix(r.URL.Path, "/api/ai/mcp/") {
+		s.serveMCPConnections(w, r)
+		return
+	}
 	if r.URL.Path == "/api/ai/context/preview" {
 		s.serveContextPreview(w, r)
 		return
@@ -492,6 +498,23 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
+	if len(input.MCPIDs) > 0 {
+		if !streamStarted {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store, no-transform")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.WriteHeader(200)
+			streamStarted = true
+			_ = http.NewResponseController(w).Flush()
+		}
+		prepared, err = s.prepareMCPAnswer(ctx, prepared, trace, func(activity MCPActivity) error {
+			return supplementEvent(w, http.NewResponseController(w), "tool", activity)
+		})
+		if err != nil {
+			failTrace(err)
+			return
+		}
+	}
 	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prepared.Prompt)
 	ctx = withCallTrace(ctx, trace, llmSpan, "answer", prepared.Plan)
 	response, err := s.ai.streamMedia(ctx, input.Model, prepared.Prompt, prepared.Instructions, input.ReasoningEffort, nil, prepared.Files)

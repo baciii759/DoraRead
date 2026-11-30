@@ -1,3 +1,6 @@
+import './mcp.css';
+import './pdf.css';
+import './library.css';
 import ReactDOM from 'react-dom/client';
 import Gateway from './cloud/Gateway';
 import 'katex/dist/katex.min.css';

@@ -1,12 +1,12 @@
 import type { AgentTurnRequest, AITurn, ChatTurn } from './ai';
 import { request } from './bridge';
 
-export interface ContextSection { id: string; title: string; content?: string; tokens: number; note?: string }
+export interface ContextSection { id: string; title: string; content?: string; tokens: number; countMethod?: 'estimated' | 'provider'; note?: string }
 export interface ContextSummary { id: string; sourceHash: string; coveredIds: string[]; content: string; model: string; createdAt: number }
 export interface ContextPlan {
   id: string; model: string; sessionId?: string; window: number; windowKnown: boolean;
   outputReserve: number; safetyMargin: number; inputBudget: number; inputTokens: number; fullInputTokens: number;
-  countMethod: 'estimated' | 'provider'; historyCount: number; includedIds: string[]; excludedIds: string[];
+  countMethod: 'estimated' | 'provider' | 'provider-text'; historyCount: number; includedIds: string[]; excludedIds: string[];
   summary?: ContextSummary; needsSummary: boolean; note?: string; sections: ContextSection[]; policyVersion: string;
 }
 export interface ContextUsageData {
@@ -24,7 +24,7 @@ export interface ContextRequest {
   skillIds: string[]; sessionId?: string; attachmentIds: string[];
   commentCitation?: AgentTurnRequest['context']['commentCitation']; pendingEdit?: AgentTurnRequest['pendingEdit'];
   editContext?: AgentTurnRequest['editContext']; editorDirty?: boolean; contextMode?: string;
-  turnId?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean;
+  mcpIds?: string[]; turnId?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean;
 }
 export function contextRequest(input: AgentTurnRequest): ContextRequest {
   const { context } = input;
@@ -32,7 +32,7 @@ export function contextRequest(input: AgentTurnRequest): ContextRequest {
   return { path: context.path, version: context.version, documentVersion: context.documentVersion, anchor: context.anchor,
     question: input.question, model: input.model, reasoning_effort: input.reasoningEffort || undefined,
     history: mode === 'session' ? [] : input.history, scope: context.scope || 'selection', skillIds: input.skillIds,
-    sessionId: context.sessionId, attachmentIds: input.attachmentIds, commentCitation: context.commentCitation,
+    sessionId: context.sessionId, mcpIds: input.mcpIds || [], attachmentIds: input.attachmentIds, commentCitation: context.commentCitation,
     pendingEdit: input.pendingEdit, editContext: input.editContext, editorDirty: input.editorDirty,
     contextMode: mode || undefined, turnId: input.turnId, pendingTurns: input.pendingTurns, truncateHistory: input.truncateHistory || undefined };
 }

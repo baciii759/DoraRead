@@ -77,7 +77,7 @@ test.describe.serial('Folio real desktop workflow', () => {
     await page.getByRole('button', { name: '发布', exact: true }).click();
     await expect(page.locator('.thread-message')).toHaveCount(1);
     await expect(page.locator('.annotation-marker')).toHaveCount(1);
-    await page.getByRole('textbox', { name: '回复评论', exact: true }).fill('同意，可以在下一版文档加入。');
+    await page.getByRole('textbox', { name: '回复评论（支持 Markdown）', exact: true }).fill('同意，可以在下一版文档加入。');
     await page.getByRole('button', { name: '发送回复' }).click();
     await expect(page.locator('.thread-message')).toHaveCount(2);
     await page.getByRole('button', { name: '标记解决' }).click();

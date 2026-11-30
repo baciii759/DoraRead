@@ -4,10 +4,10 @@ import { BookmarkPlus, Copy, Highlighter, MessageSquare, MessageSquarePlus, Spar
 import DOMPurify from 'dompurify';
 import { captureSelection, findMatches, locateAnchor, makeAnchor, plainText, rangeForOffsets } from '../lib/anchors';
 import { renderMarkdown, wordCount } from '../lib/markdown';
-import type { Anchor, Heading, Preferences, ReaderDocument, ReaderHandle, SelectionInfo, Thread } from '../types';
+import type { Anchor, Heading, Preferences, ReaderDocument, ReaderHandle, SelectionInfo, Thread, PDFViewState } from '../types';
 import type { DocumentEditPreview } from '../cloud/ai';
 
-interface Props {
+export interface ReaderProps {
   document: ReaderDocument; prefs: Preferences; activeThread: string | null; draft: Anchor | null;
   preview?: DocumentEditPreview;
   query: string; caseSensitive: boolean; matchIndex: number; dark: boolean;
@@ -17,12 +17,14 @@ interface Props {
   onHighlight: (anchor: Anchor) => void; onDeleteHighlight: (id: string) => void;
   onThread: (thread: Thread) => void; onMissing: (ids: string[]) => void;
   onSearchCount: (count: number) => void; onScroll: (ratio: number) => void;
+  onParsed?: () => void;
+  onPDFState?: (state: PDFViewState, ratio: number) => void;
   onLink: (href: string) => void; onToast: (message: string) => void;
   compact?: boolean;
   onAsk?: (anchor: Anchor) => void;
 }
 
-const Reader = forwardRef<ReaderHandle, Props>(function Reader(props, ref) {
+const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref) {
   const rootRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);

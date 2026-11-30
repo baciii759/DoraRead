@@ -32,6 +32,7 @@ type ChatUsage struct {
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
 }
 type ChatTurn struct {
+	MCPIDs       []string         `json:"mcpIds,omitempty"`
 	TraceID      string           `json:"traceId,omitempty"`
 	ContextUsage *ContextUsage    `json:"contextUsage,omitempty"`
 	ID           string           `json:"id"`

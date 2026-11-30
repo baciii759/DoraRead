@@ -1,9 +1,9 @@
-import type { Bootstrap, DocumentState, OpenResult, ReaderDocument, Recent, RemoteSnapshot } from '../types';
+import type { LibraryDocument, Bootstrap, DocumentState, OpenResult, ReaderDocument, Recent, RemoteSnapshot } from '../types';
 
 type Native = Window['folio'];
 const copy = <T,>(value: T): T => structuredClone(value);
 const id = (path: string) => encodeURIComponent(path.replace(/^cloud:/, ''));
-const fileTypes = '.md,.markdown,.mdown,.mkd,.txt,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.bmp,.ico';
+const fileTypes = '.pdf,.md,.markdown,.mdown,.mkd,.txt,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.bmp,.ico';
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 let device = localStorage.getItem('folio-device');
@@ -103,9 +103,16 @@ export function createCloudBridge(native?: Native): Native {
       }
     } catch { /* Reads retry automatically; failed writes still reject visibly. */ }
   }
-  async function upload(file: { name: string; content: string; state?: DocumentState; path?: string }, assets: { path: string; data: string }[] = []) {
+  async function upload(file: { name: string; content: string; state?: DocumentState; path?: string; kind?: 'pdf'; sourceData?: string }, assets: { path: string; data: string }[] = []) {
     let sourceKey = '';
     if (file.path) { const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(file.path)); sourceKey = [...new Uint8Array(hash)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+    if (file.kind === 'pdf' && file.sourceData) {
+      const {parsePDF, base64Bytes} = await import('../lib/pdf');
+      const parsed = await parsePDF(base64Bytes(file.sourceData), file.name);
+      const imported = remember(await mutate<ReaderDocument>('/api/documents/import-pdf', 'POST', {name: file.name, data: file.sourceData, sourceKey, ...parsed}));
+      if (file.path) localPaths.set(imported.path, file.path);
+      return imported;
+    }
     const doc = remember(await mutate<ReaderDocument>('/api/documents/import', 'POST', { name: file.name, content: file.content, state: file.state, sourceKey, assets }));
     if (file.path) {
       localPaths.set(doc.path, file.path);
@@ -116,8 +123,14 @@ export function createCloudBridge(native?: Native): Native {
   async function openBrowserFiles(files: File[]): Promise<OpenResult> {
     const result: OpenResult = { files: [], errors: [], recents: [] };
     const images = files.filter(file => /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(file.name));
-    for (const file of files.filter(file => /\.(md|markdown|mdown|mkd|txt)$/i.test(file.name))) {
+    for (const file of files.filter(file => /\.(pdf|md|markdown|mdown|mkd|txt)$/i.test(file.name))) {
       try {
+        if (/\.pdf$/i.test(file.name)) {
+          if (file.size > 20 * 1024 * 1024) throw new Error('PDF 超过 20 MB');
+          const {bytesBase64} = await import('../lib/pdf');
+          result.files.push(await upload({name: file.name, content: '', kind: 'pdf', sourceData: await bytesBase64(new Uint8Array(await file.arrayBuffer()))}));
+          continue;
+        }
         if (!/\.(md|markdown|mdown|mkd|txt)$/i.test(file.name)) throw new Error('请选择 Markdown 或文本文件');
         if (file.size > 20 * 1024 * 1024) throw new Error('文档超过 20 MB');
         const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
@@ -135,11 +148,12 @@ export function createCloudBridge(native?: Native): Native {
         result.files.push(await upload({ name: file.name, content }, assets));
       } catch (error) { result.errors.push(`${file.name}：${(error as Error).message}`); }
     }
-    if (!result.files.length && !result.errors.length && files.length) result.errors.push('请至少选择一份 Markdown 或文本文件；图片可以一起选择');
+    if (!result.files.length && !result.errors.length && files.length) result.errors.push('请至少选择一份 Markdown、PDF 或文本文件；图片可以一起选择');
     result.recents = await recents(); return result;
   }
   const bridge: Native = {
     cloud: true,
+    async listDocuments() { return (await request<{documents: LibraryDocument[]}>('/api/documents')).documents; },
     async bootstrap() {
       const value = await request<Bootstrap>('/api/bootstrap');
       if (unsent.size) { value.warning = '有批注尚未同步，草稿已在这台设备保留。网络恢复后会重试；内容冲突需要重新检查。'; value.unsynced = true; }
@@ -207,6 +221,10 @@ export function createCloudBridge(native?: Native): Native {
     pinRecent: path => mutate(`/api/documents/${id(path)}/pin`, 'POST'),
     async exportFile(payload) {
       const doc = await bridge.refresh(payload.path);
+      if (doc.kind === 'pdf' && payload.format === 'pdf' && doc.sourceURL) {
+        const response = await fetch(doc.sourceURL, {credentials: 'same-origin'}); if (!response.ok) throw new Error('PDF 原件无法下载');
+        download(await response.arrayBuffer(), doc.name, 'application/pdf'); return doc.name;
+      }
       if (native) return native.exportFile({ ...payload, name: doc.name, state: doc.state, documentHash: doc.version });
       if (payload.format === 'annotations') {
         download(JSON.stringify({ format: 'folio-annotations', version: 1, document: doc.name, documentHash: doc.version, exportedAt: new Date().toISOString(), state: doc.state }, null, 2), doc.name + '.folio.json', 'application/json');

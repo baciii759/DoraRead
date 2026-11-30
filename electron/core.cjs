@@ -7,9 +7,9 @@ const DEFAULT_PREFS = {
   fontFamily: 'sans', sidebar: true, comments: true, author: '我',
   restoreSession: true, showLineNumbers: true,
 };
-const freshState = () => ({ version: 1, prefs: { ...DEFAULT_PREFS }, recents: [], docs: {}, session: { paths: [], active: null } });
+const freshState = () => ({ version: 1, prefs: { ...DEFAULT_PREFS }, recents: [], catalog: {}, docs: {}, session: { paths: [], active: null } });
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
-const supported = file => /\.(md|markdown|mdown|mkd|txt)$/i.test(file);
+const supported = file => /\.(pdf|md|markdown|mdown|mkd|txt)$/i.test(file);
 const emptyDoc = () => ({ comments: [], bookmarks: [], highlights: [], scroll: 0 });
 
 class Store {
@@ -31,7 +31,9 @@ class Store {
   parse(text) {
     const value = JSON.parse(text);
     if (!value || value.version !== 1 || !Array.isArray(value.recents) || !value.docs || typeof value.docs !== 'object') throw new Error('资料库格式无效');
-    return { ...freshState(), ...value, prefs: { ...DEFAULT_PREFS, ...value.prefs } };
+    const catalog = Object.fromEntries(Object.keys(value.docs).map(file => [file, {path:file,name:path.basename(file),title:path.basename(file,path.extname(file)),openedAt:0}]));
+    for (const item of value.recents) catalog[item.path] = item;
+    return { ...freshState(), ...value, catalog: {...catalog, ...value.catalog}, prefs: { ...DEFAULT_PREFS, ...value.prefs } };
   }
   flush() {
     const tmp = this.file + '.tmp';
@@ -46,6 +48,7 @@ class Store {
   touch(file, title) {
     const previous = this.state.recents.find(x => x.path === file);
     this.state.recents = [{ path: file, name: path.basename(file), title, openedAt: Date.now(), pinned: previous?.pinned ?? false }, ...this.state.recents.filter(x => x.path !== file)];
+    this.state.catalog[file] = {...this.state.recents[0]};
     // Pinned documents are never evicted by the recent-file limit.
     let count = 0;
     this.state.recents = this.state.recents.filter(x => x.pinned || count++ < 40);
@@ -72,7 +75,7 @@ function validateDocument(input) {
   if (!input || !Array.isArray(input.comments) || !Array.isArray(input.bookmarks)) throw new Error('批注资料格式无效');
   const string = (x, max = 20000) => typeof x === 'string' && x.length <= max;
   const ids = new Set();
-  const validateAnchor = a => a && string(a.quote) && a.quote.length > 0 && string(a.prefix, 100) && string(a.suffix, 100) && Number.isInteger(a.start) && a.start >= 0;
+  const validateAnchor = a => a && string(a.quote) && a.quote.length > 0 && string(a.prefix, 100) && string(a.suffix, 100) && Number.isInteger(a.start) && a.start >= 0 && (a.page === undefined || Number.isInteger(a.page) && a.page >= 1 && a.page <= 2000);
   for (const thread of input.comments) {
     if (!string(thread.id, 100) || !thread.id || ids.has(thread.id) || !validateAnchor(thread.anchor) || typeof thread.resolved !== 'boolean' || !Array.isArray(thread.messages) || !thread.messages.length) throw new Error('评论格式无效');
     ids.add(thread.id);
@@ -88,6 +91,11 @@ function validateDocument(input) {
     ids.add(h.id);
   }
   const normalized = { comments: input.comments, bookmarks: input.bookmarks, highlights, scroll: Number.isFinite(input.scroll) ? Math.max(0, Math.min(1, input.scroll)) : 0 };
+  if (input.pdf) {
+    const {page, zoom, rotation} = input.pdf;
+    if (!Number.isInteger(page) || page < 1 || page > 2000 || !Number.isInteger(rotation) || ![0,90,180,270].includes(rotation) || !(zoom === 'fit-width' || zoom === 'fit-page' || Number.isFinite(zoom) && zoom >= .1 && zoom <= 4)) throw new Error('PDF 阅读位置无效');
+    normalized.pdf = {page, zoom, rotation};
+  }
   if (JSON.stringify(normalized).length > 8 * 1024 * 1024) throw new Error('批注资料过大');
   return normalized;
 }

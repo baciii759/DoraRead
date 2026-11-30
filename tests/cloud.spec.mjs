@@ -43,7 +43,7 @@ test.describe.serial('Web and desktop share the CVM library', () => {
     await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-folio'); await page.getByRole('button', { name: '进入阅读空间' }).click();
     await expect(page.locator('.markdown-body h1')).toHaveText('阅读，是与文字的对话');
     const file = path.join(directory, '云端资料.md'); await writeFile(file, '# 云端资料\n\n文件与评论都要在两端同步。\n\n## 内容\n\n值得留下书签。');
-    const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: '打开 Markdown 文件 ⌘ O' }).click(); await (await chooser).setFiles(file);
+    const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: '打开 Markdown / PDF ⌘ O' }).click(); await (await chooser).setFiles(file);
     await expect(page.locator('.markdown-body h1')).toHaveText('云端资料');
     await select(page, '文件与评论都要在两端同步'); await page.getByRole('textbox', { name: '评论内容' }).fill('来自 Web 的评论。'); await page.getByRole('button', { name: '发布', exact: true }).click();
     await expect(page.locator('.thread-message')).toHaveCount(1);

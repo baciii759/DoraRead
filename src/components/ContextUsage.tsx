@@ -12,6 +12,7 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false), [pinned, setPinned] = useState(false);
+  const [view, setView] = useState<'preview' | 'usage'>('preview');
   const [preview, setPreview] = useState<{ key: string; plan: ContextPlan; details: boolean } | null>(null);
   const [loading, setLoading] = useState(false), [error, setError] = useState('');
   const [retry, setRetry] = useState(0), [sections, setSections] = useState<Set<string>>(new Set());
@@ -21,8 +22,11 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
   const plan = preview?.key === payload ? preview.plan : null;
   const hasDetails = preview?.key === payload && preview.details;
   const measured = !!usage && usage.inputTokens > 0;
-  const capacity = modelWindow && modelWindow > 0 ? modelWindow : lastContext?.windowKnown ? lastContext.window : undefined;
-  const tokens = measured ? usage.inputTokens + (usage.outputTokens || 0) : plan?.inputTokens;
+  const showUsage = view === 'usage' && measured;
+  const capacity = modelWindow && modelWindow > 0 ? modelWindow : plan?.windowKnown ? plan.window : showUsage && lastContext?.windowKnown ? lastContext.window : undefined;
+  const approximate = !showUsage && plan?.countMethod !== 'provider';
+  const tokens = showUsage ? usage!.inputTokens + (usage!.outputTokens || 0) : plan?.inputTokens;
+  const methodLabel = plan?.countMethod === 'provider' ? '模型计数' : plan?.countMethod === 'provider-text' ? '文字模型计数 · 媒体预估' : '保守估算';
   const ratio = tokens === undefined ? null : contextWindowPercent(tokens, capacity);
   const percentage = ratio === null ? null : Math.round(ratio);
   const remaining = ratio === null ? null : Math.max(0, Math.round(100 - ratio));
@@ -91,23 +95,32 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
     </button>
     {open && createPortal(<div ref={panel} id={id} role="dialog" aria-label="当前会话上下文" className={`context-popover${pinned ? ' is-expanded' : ''}`}
       style={{ left: position.left, top: position.top, maxHeight: position.maxHeight || undefined, transform: position.upward ? 'translateY(-100%)' : undefined, visibility: position.ready ? 'visible' : 'hidden' }} onMouseEnter={clearTimer} onMouseLeave={scheduleClose}>
-      <div className="context-heading"><div><strong>上下文窗口</strong><small>{measured ? '最近请求实测' : '待发送文本估算'}</small></div><button type="button" aria-label="关闭上下文" className="icon-button" onClick={() => close(true)}><X size={15}/></button></div>
-      <div className="context-window-metrics" aria-live="polite"><strong>{percentage === null ? '用量待统计' : `${measured ? '' : '约 '}${percentage}% ${measured ? '已用' : '预计占用'}`}</strong><span>{remaining === null ? '模型窗口大小未知' : `剩余${measured ? '' : '约'} ${remaining}%`}</span></div>
-      <p className="context-token-count">{tokens === undefined ? '尚无模型用量' : `${measured ? '已用' : '约'} ${compactTokens(tokens)} Token`}{capacity ? `，总窗口 ${compactTokens(capacity)}` : ''}</p>
-      {measured && <p className="context-note">输入 {compactTokens(usage.inputTokens)} · 输出 {usage.outputTokens === undefined ? '未返回' : compactTokens(usage.outputTokens)}。缓存命中的输入仍计入窗口。</p>}
+      <div className="context-heading"><div><strong>上下文窗口</strong><small>{showUsage ? '最近完成请求 · 供应商实测' : `当前待发送 · ${methodLabel}`}</small></div><button type="button" aria-label="关闭上下文" className="icon-button" onClick={() => close(true)}><X size={15}/></button></div>
+      <div className="context-stat-tabs" role="tablist" aria-label="上下文统计口径" onKeyDown={event => {
+        if (!measured || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault(); const next = showUsage ? 'preview' : 'usage'; setView(next);
+        event.currentTarget.querySelector<HTMLButtonElement>(`[data-stat-view="${next}"]`)?.focus();
+      }}>
+        <button type="button" role="tab" data-stat-view="preview" aria-selected={!showUsage} tabIndex={showUsage ? -1 : 0} onClick={() => setView('preview')}>当前预估</button>
+        <button type="button" role="tab" data-stat-view="usage" aria-selected={showUsage} disabled={!measured} tabIndex={showUsage ? 0 : -1} onClick={() => setView('usage')}>最近实测</button>
+      </div>
+      <div className="context-window-metrics" aria-live="polite"><strong>{percentage === null ? '用量待统计' : `${approximate ? '约 ' : ''}${percentage}% ${showUsage ? '已用' : '预计输入'}`}</strong><span>{remaining === null ? '模型窗口大小未知' : `剩余${approximate ? '约' : ''} ${remaining}%`}</span></div>
+      <p className="context-token-count">{tokens === undefined ? (showUsage ? '尚无模型用量' : '正在统计待发送内容…') : `${showUsage ? '已用' : approximate ? '约' : '预计输入'} ${compactTokens(tokens)} Token`}{capacity ? `，总窗口 ${compactTokens(capacity)}` : ''}</p>
+      {showUsage && usage && <p className="context-note">输入 {compactTokens(usage.inputTokens)} · 输出 {usage.outputTokens === undefined ? '未返回' : compactTokens(usage.outputTokens)}。缓存命中的输入仍计入窗口。</p>}
       {generating && <p className="context-note">正在生成，实测值会在请求完成后更新。</p>}
-      {!pinned ? <button type="button" className="context-open-details" onClick={() => show(true)}>查看待发送内容<ChevronRight size={14}/></button> : <>
+      {showUsage && <p className="context-notice">这是已完成请求的输入与输出之和。当前草稿、文档单独计数和下一次请求的预估请切换「当前预估」查看。</p>}
+      {showUsage ? null : !pinned ? <button type="button" className="context-open-details" onClick={() => show(true)}>查看待发送内容<ChevronRight size={14}/></button> : <>
         <div className="context-preview-heading"><strong>当前待发送</strong>{loading && <Loader2 size={13} className="spin"/>}</div>
         {error && <p className="context-error" role="alert">{error}<button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button></p>}
         {plan && <>
-          <dl className="context-budget-grid"><div><dt>预计输入</dt><dd>{plan.countMethod === 'estimated' ? '约 ' : ''}{compactTokens(plan.inputTokens)}</dd></div><div><dt>回复预留</dt><dd>{compactTokens(plan.outputReserve)}</dd></div><div><dt>安全余量</dt><dd>{compactTokens(plan.safetyMargin)}</dd></div></dl>
+          <dl className="context-budget-grid"><div><dt>预计输入</dt><dd>{plan.countMethod !== 'provider' ? '约 ' : ''}{compactTokens(plan.inputTokens)}</dd></div><div><dt>回复预留</dt><dd>{compactTokens(plan.outputReserve)}</dd></div><div><dt>安全余量</dt><dd>{compactTokens(plan.safetyMargin)}</dd></div></dl>
           <p className="context-note">历史共 {plan.historyCount} 轮，{plan.needsSummary ? '发送前将压缩较早内容' : `携带 ${plan.includedIds.length} 轮原文`}{plan.summary ? `，摘要覆盖 ${plan.summary.coveredIds.length} 轮` : ''}{plan.excludedIds.length ? `，排除 ${plan.excludedIds.length} 轮` : ''}。</p>
           {plan.note && <p className="context-notice">{plan.note}</p>}
           <div className="context-sections">{plan.sections.map(section => <section key={section.id}>
-            <button type="button" aria-expanded={sections.has(section.id)} onClick={() => setSections(current => { const next = new Set(current); if (next.has(section.id)) next.delete(section.id); else next.add(section.id); return next; })}><span>{section.title}</span><small>约 {compactTokens(section.tokens)} Token</small><ChevronDown size={13}/></button>
+            <button type="button" aria-expanded={sections.has(section.id)} onClick={() => setSections(current => { const next = new Set(current); if (next.has(section.id)) next.delete(section.id); else next.add(section.id); return next; })}><span>{section.title}</span><small>{section.countMethod === 'provider' ? '模型计数 ' : '约 '}{compactTokens(section.tokens)} Token</small><ChevronDown size={13}/></button>
             {sections.has(section.id) && <div>{section.note && <p className="context-note">{section.note}</p>}<pre tabIndex={0}>{!hasDetails && loading ? '正在读取内容…' : section.content || '本部分暂无内容'}</pre></div>}
           </section>)}</div>
-          <p className="context-note">发送时会按最新会话重新计算。媒体用量为保守估算，最终以模型返回为准。</p>
+          <p className="context-note">当前分项与总输入均针对下一次请求。字符估算、模型单独文本计数和媒体预算口径不同，分项不能简单相加；最终以本次请求的模型实测为准。</p>
         </>}
         <label className="context-truncate"><input type="checkbox" checked={truncate} onChange={event => onTruncate(event.target.checked)}/><span>本次仅裁剪最旧历史，跳过摘要<small>原始记录保留；排除的轮次会在上方显示。</small></span></label>
       </>}

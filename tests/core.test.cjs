@@ -7,6 +7,19 @@ const { Store, emptyDoc, hash, mergeAnnotations, validateDocument, contained } =
 const directory = () => fs.mkdtempSync(path.join(os.tmpdir(), 'folio-unit-'));
 const thread = () => ({ id: 'thread-1', anchor: { quote: '原文', start: 3, prefix: '前文', suffix: '后文' }, createdAt: 1, resolved: false, messages: [{ id: 'message-1', text: '补充', author: '我', createdAt: 1 }] });
 
+test('the local catalog survives recent removal and keeps PDF reading state', t => {
+  const dir = directory(); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new Store(dir);
+  for (let i = 0; i < 45; i++) store.touch(`/notes/${i}.md`, `Document ${i}`);
+  store.touch('/notes/paper.pdf', 'Paper');
+  store.state.recents = store.state.recents.filter(item => item.path !== '/notes/paper.pdf');
+  store.updateDocument('/notes/paper.pdf', { ...emptyDoc(), pdf: { page: 2, zoom: 'fit-page', rotation: 90 } });
+  const recovered = new Store(dir);
+  assert.equal(Object.keys(recovered.state.catalog).length, 46);
+  assert.equal(recovered.state.recents.some(item => item.path === '/notes/paper.pdf'), false);
+  assert.deepEqual(recovered.document('/notes/paper.pdf').pdf, { page: 2, zoom: 'fit-page', rotation: 90 });
+});
+
 test('comments, bookmarks, recents and settings survive a new process state', t => {
   const dir = directory(); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new Store(dir);

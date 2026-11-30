@@ -1,9 +1,9 @@
 {
   "name": "folio-reader",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "type": "module",
-  "description": "DoraRead — 有留白的 Markdown 阅读与批注",
+  "description": "DoraRead — Markdown 与 PDF 阅读、批注和 AI 对话",
   "author": "Folio",
   "main": "electron/main.cjs",
   "scripts": {
@@ -26,6 +26,7 @@
     "markdown-it-task-lists": "^2.1.1",
     "markdown-it-texmath": "^1.0.0",
     "mermaid": "^12.3.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
@@ -72,6 +73,14 @@
           "txt"
         ],
         "name": "Markdown",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF Document",
         "role": "Viewer",
         "rank": "Alternate"
       }

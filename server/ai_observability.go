@@ -212,39 +212,41 @@ func (s *Server) serveTurnContext(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(405, "请求方法不支持"))
 		return
 	}
-	if s.dora == nil {
-		jsonResponse(w, 200, Object{"configured": false, "traces": []any{}})
-		return
-	}
-	turnID := r.URL.Query().Get("turnId")
-	if !hexLength(strings.ReplaceAll(turnID, "-", ""), 16) {
-		aiError(w, fail(400, "对话标识无效"))
-		return
-	}
-	s.mu.Lock()
-	doc, err := s.document(r.URL.Query().Get("path"))
-	var session ChatSession
-	if err == nil {
-		session, err = s.resolveChatSession(doc.ID, r.URL.Query().Get("sessionId"))
-	}
-	s.mu.Unlock()
+	value, err := s.loadTurnContext(r.Context(), r.URL.Query().Get("path"), r.URL.Query().Get("sessionId"), r.URL.Query().Get("turnId"))
 	if err != nil {
 		aiError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	jsonResponse(w, 200, value)
+}
+func (s *Server) loadTurnContext(ctx context.Context, path, sessionID, turnID string) (Object, error) {
+	if s.dora == nil {
+		return Object{"configured": false, "traces": []any{}}, nil
+	}
+	if !hexLength(strings.ReplaceAll(turnID, "-", ""), 16) {
+		return nil, fail(400, "对话标识无效")
+	}
+	s.mu.Lock()
+	doc, err := s.document(path)
+	var session ChatSession
+	if err == nil {
+		session, err = s.resolveChatSession(doc.ID, sessionID)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	page, err := s.dora.client.ListTraces(ctx, doraeval.TraceQuery{SessionID: session.ID, TurnID: turnID, Limit: 20})
 	if err != nil {
-		aiError(w, fail(503, "DoraEval 调用日志暂时无法读取，请重试"))
-		return
+		return nil, fail(503, "DoraEval 调用日志暂时无法读取，请重试")
 	}
 	logs := []*doraeval.TraceLogs{}
 	for _, trace := range page.Items {
 		record, err := s.dora.client.GetTraceLogs(ctx, trace.ID)
 		if err != nil {
-			aiError(w, fail(503, "DoraEval 调用详情读取失败，请重试"))
-			return
+			return nil, fail(503, "DoraEval 调用详情读取失败，请重试")
 		}
 		if record.Trace.SessionID != "" && record.Trace.SessionID != session.ID {
 			continue
@@ -254,5 +256,5 @@ func (s *Server) serveTurnContext(w http.ResponseWriter, r *http.Request) {
 		}
 		logs = append(logs, record)
 	}
-	jsonResponse(w, 200, Object{"configured": true, "traces": logs})
+	return Object{"configured": true, "traces": logs}, nil
 }

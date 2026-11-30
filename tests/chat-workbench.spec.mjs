@@ -33,6 +33,7 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
    const marker='\n\n用户本次提问：\n',split=input.prompt.lastIndexOf(marker);input.question=split<0?'':input.prompt.slice(split+marker.length);if(split>=0)input.data=JSON.parse(input.prompt.slice(input.prompt.indexOf('\n')+1,split).trim());requests.push(input);
    res.writeHead(200,{'Content-Type':'text/event-stream'});
    if(input.question==='后台生成测试'){res.write('event: delta\ndata: {"text":"后台会话正在回答。"}\n\n');const timer=setTimeout(()=>res.end('event: done\ndata: {}\n\n'),30000);res.on('close',()=>{cancelled++;clearTimeout(timer);});return;}
+   if(input.question==='统计口径测试'){res.end('event: delta\ndata: '+JSON.stringify({text:'统计测试回答。'})+'\n\nevent: done\ndata: '+JSON.stringify({usage:{input_tokens:7,output_tokens:2}})+'\n\n');return;}
    if(input.format?.name==='agent_route'){res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify({action:'answer'})})+'\n\nevent: done\ndata: {}\n\n');return;}
    if(input.format){const plan={action:'existing',targetId:'h2',title:'',markdown:'根据问答整理的补充。',summary:'补充已有问题。'};res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify(plan)})+'\n\nevent: done\ndata: {}\n\n');return;}
    res.end('event: delta\ndata: '+JSON.stringify({text:'答复：'+input.question+'。\n\n这是本会话中的独立说明。'})+'\n\nevent: done\ndata: {}\n\n');
@@ -70,11 +71,11 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
   await newSession();await ask('独立会话C');expect(requests.at(-1).data.previousQuestions).toHaveLength(0);expect(cancelled).toBe(0);
   await showHistory();await chooseHistory('基础学习');await conversation(page).getByRole('button',{name:'停止生成',exact:true}).click();await expect.poll(()=>cancelled).toBeGreaterThan(0);await expect(conversation(page).locator('.chat-turn-status').last()).toHaveText('回答未完成');
  });
- test('uploads and persists image, PDF and audio inputs and reuses media for follow-up questions',async({},info)=>{
+ test('sends attachments only on their own turn and keeps the original files in history',async({},info)=>{
   await newSession();const c=conversation(page),chooser=page.waitForEvent('filechooser');await c.getByRole('button',{name:/添加附件/}).click();const wav=Buffer.alloc(364);wav.write('RIFF');wav.writeUInt32LE(356,4);wav.write('WAVE',8);wav.write('fmt ',12);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(320,40);
   await(await chooser).setFiles([{name:'diagram.png',mimeType:'image/png',buffer:png},{name:'paper.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nfixture\n%%EOF')},{name:'voice.wav',mimeType:'audio/wav',buffer:wav}]);await expect(c.locator('.chat-file')).toHaveCount(3);await expect(c.locator('.chat-attach-button')).toContainText('添加附件');await expect.poll(()=>c.getByRole('img',{name:'diagram.png'}).evaluate(img=>img.naturalWidth)).toBe(32);
   await ask('比较三个附件');expect(requests.at(-1).files.map(file=>file.name)).toEqual(['diagram.png','paper.pdf','voice.wav']);expect(requests.at(-1).files[0].bytes.equals(png)).toBe(true);expect(requests.at(-1).instructions).toContain('附件');
-  const id=await c.locator('..').getAttribute('data-session-id');const stored=await readTurns(page,id);expect(stored.turns[0].attachments).toHaveLength(3);await ask('这张图还说明什么');expect(requests.at(-1).files).toHaveLength(3);await page.screenshot({path:info.outputPath('multimodal-conversation.png'),animations:'disabled'});
+  const id=await c.locator('..').getAttribute('data-session-id');const stored=await readTurns(page,id);expect(stored.turns[0].attachments).toHaveLength(3);await ask('这张图还说明什么');expect(requests.at(-1).files||[]).toHaveLength(0);expect(requests.at(-1).data.availableAttachments).toBeUndefined();await page.screenshot({path:info.outputPath('multimodal-conversation.png'),animations:'disabled'});
   await page.reload();await openAI(page);await expect(conversation(page).locator('.chat-turn')).toHaveCount(2);await expect(conversation(page).locator('.chat-turn').first().locator('.chat-file')).toHaveCount(3);await conversation(page).getByRole('textbox',{name:'AI 对话内容'}).evaluate((el,bytes)=>{const transfer=new DataTransfer();transfer.items.add(new File([new Uint8Array(bytes)],'pasted.png',{type:'image/png'}));el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));},[...png]);await expect(conversation(page).locator('.chat-composer .chat-file')).toHaveCount(1);await conversation(page).getByRole('button',{name:'移除附件 pasted.png',exact:true}).click();
  });
  test('quotes whole notes and individual replies and detects edited citation sources',async()=>{
@@ -156,6 +157,32 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
   await trigger.click();await expect(popup).toContainText('当前待发送');
   await popup.getByRole('button',{name:'关闭上下文',exact:true}).click();await expect(popup).toHaveCount(0);
   await page.unrouteAll({behavior:'wait'});expect(errors).toEqual([]);
+ });
+
+ test('separates the pending estimate from the previous measured usage',async()=>{
+  await openAI(page);await newSession();await ask('统计口径测试');
+  await conversation(page).getByRole('button',{name:'查看会话上下文',exact:true}).click();
+  const popup=page.getByRole('dialog',{name:'当前会话上下文',exact:true});
+  await expect(popup.getByRole('tab',{name:'当前预估'})).toHaveAttribute('aria-selected','true');
+  await expect(popup).toContainText('历史共');await expect(popup.locator('.context-token-count')).not.toContainText('已用');
+  await popup.getByRole('tab',{name:'最近实测'}).click();
+  await expect(popup.locator('.context-token-count')).toContainText('9 Token');
+  await expect(popup.locator('.context-sections')).toHaveCount(0);
+  await expect(popup).toContainText('已完成请求');
+  await popup.getByRole('tab',{name:'当前预估'}).click();await expect(popup.locator('.context-sections')).toBeVisible();
+  await page.keyboard.press('Escape');
+ });
+ test('opens all documents in the content area including files removed from recents',async()=>{
+  const hidden=await api(page,'/api/documents/import','POST',{name:'未列入最近阅读.md',content:'# 完整书库验证\n\n仍然保存在云端资料库。'});
+  await api(page,'/api/documents/'+hidden.path.slice(6)+'/recent','DELETE');
+  if(engine.includes('mobile'))await page.locator('.mobile-navigation').getByRole('button',{name:'书库',exact:true}).click();
+  await page.getByRole('button',{name:'查看所有文档',exact:true}).click();
+  const library=page.getByRole('region',{name:'全部文档',exact:true});await expect(library).toBeVisible();
+  await library.getByRole('textbox',{name:'搜索全部文档'}).fill('未列入最近');
+  await expect(library.getByRole('button',{name:'阅读 未列入最近阅读.md',exact:true})).toBeVisible();
+  await library.getByRole('button',{name:'阅读 未列入最近阅读.md',exact:true}).click();
+  await expect(page.locator('.reader-container .markdown-body h1')).toHaveText('完整书库验证');
+  await expect(library).toHaveCount(0);expect(errors).toEqual([]);
  });
 
 });

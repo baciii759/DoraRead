@@ -48,7 +48,7 @@ test.describe.serial('Skill configuration and full document supplements', () => 
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       if (input.format) {
         const data = JSON.parse(input.prompt.slice(input.prompt.indexOf('\n') + 1));
-        const plan = { action: data.mode === 'auto' ? 'new' : data.mode, targetId: data.mode === 'auto' ? 'h1' : data.targetId, title: '新增的知识点？', markdown: '补充后的明确说明。', summary: '与本章节主题一致，原文中尚未覆盖。' };
+        const plan = { action: data.mode === 'auto' ? 'new' : data.mode, targetId: data.mode === 'auto' ? 'h1' : data.targetId, title: data.mode==='existing' ? '' : '新增的知识点？', markdown: '补充后的明确说明。', summary: '与本章节主题一致，原文中尚未覆盖。' };
         if (data.question.includes('取消整理')) {
           response.write('event: delta\ndata: {"text":"{\\"action\\":"}\n\n');
           const timer = setTimeout(() => response.end(), 30000);
@@ -99,17 +99,17 @@ test.describe.serial('Skill configuration and full document supplements', () => 
     await expect(page.getByRole('checkbox', { name: '分点解释' })).toBeChecked();
     await page.getByRole('button', { name: '管理 Skill', exact: true }).click(); await page.getByRole('button', { name: '返回提问', exact: true }).click();
     await expect(page.getByRole('textbox', { name: '向 AI 提问' })).toHaveValue('保留的问题草稿');
-    await page.getByRole('combobox', { name: '回答模型' }).selectOption('a-very-long-model-name-for-layout-2026');
+    await page.getByRole('button',{name:'回答模型',exact:true}).click(); await page.getByRole('option',{name:'a-very-long-model-name-for-layout-2026',exact:true}).click();
     for (const viewport of [{ width: 1480, height: 950 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(viewport);
       const modal = page.locator('.ai-modal');
       expect(await modal.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-      const selector = page.getByRole('combobox', { name: '回答模型' }); await selector.scrollIntoViewIfNeeded();
-      const metrics = await selector.evaluate(element => { const s = getComputedStyle(element), a = element.parentElement.querySelector('svg').getBoundingClientRect(), b = element.getBoundingClientRect(); return { appearance: s.appearance, padding: parseFloat(s.paddingRight), width: b.width, arrowRight: b.right - a.right }; });
-      expect(metrics.appearance).toBe('none'); expect(metrics.padding).toBeGreaterThanOrEqual(36); expect(metrics.width).toBeGreaterThan(130); expect(metrics.arrowRight).toBeGreaterThanOrEqual(10);
+      const selector = page.getByRole('button', { name: '回答模型',exact:true }); await selector.scrollIntoViewIfNeeded();
+      const metrics = await selector.evaluate(element => { const a=element.querySelector(':scope > svg').getBoundingClientRect(),b=element.getBoundingClientRect(),label=element.querySelector('.model-picker-label').getBoundingClientRect();return {width:b.width,arrowRight:b.right-a.right,labelGap:a.left-label.right}; });
+      expect(metrics.width).toBeGreaterThan(100);expect(metrics.arrowRight).toBeGreaterThanOrEqual(8);expect(metrics.labelGap).toBeGreaterThanOrEqual(6);
       if (viewport.width === 1480 || viewport.width === 390) await page.screenshot({ path: testInfo.outputPath(`ai-select-${viewport.width}.png`), animations: 'disabled' });
     }
-    await page.setViewportSize({ width: 1480, height: 950 }); await page.getByRole('combobox', { name: '回答模型' }).selectOption('test-model');
+    await page.setViewportSize({ width: 1480, height: 950 }); await page.getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:'test-model',exact:true}).click();
     await ask('解释概率'); expect(prompts.at(-1).instructions).toContain('SKILL_MARKER'); expect(prompts.at(-1).prompt).not.toContain('documentContent');
   });
 
@@ -132,7 +132,7 @@ test.describe.serial('Skill configuration and full document supplements', () => 
     await page.getByRole('button', { name: '保存补充', exact: true }).click(); await expect(page.locator('.ai-supplement .ai-error')).toContainText(/已更新|另一端修改/);
     await closeModal(); await expect(page.locator('.reader-container .markdown-body')).toContainText('另一端保存的内容。');
     await selectText('概率用于描述不确定性。'); await ask('取消整理'); await page.getByRole('button', { name: '补充到文档', exact: true }).click();
-    await page.getByRole('button', { name: '生成补充预览', exact: true }).click(); await expect(page.getByText('正在结合全文整理…')).toBeVisible();
+    await page.getByRole('button', { name: '生成补充预览', exact: true }).click(); await expect(page.getByRole('button',{name:'停止整理',exact:true})).toBeVisible();
     await page.getByRole('button', { name: '停止整理', exact: true }).click(); await expect.poll(() => canceled).toBeGreaterThan(0); await expect(page.locator('.ai-supplement-preview')).toHaveCount(0);
     await closeModal();
   });

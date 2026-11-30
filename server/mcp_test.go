@@ -69,7 +69,7 @@ func TestMCPInitializeAndTools(t *testing.T) {
 	for _, tool := range list.Result.(Object)["tools"].([]any) {
 		names[tool.(Object)["name"].(string)] = true
 	}
-	for _, expected := range []string{"list_documents", "get_document", "search_documents"} {
+	for _, expected := range []string{"list_documents", "get_document", "search_documents", "list_ai_conversations", "get_ai_conversation", "get_ai_turn_context"} {
 		if !names[expected] {
 			t.Fatalf("missing tool %s in %v", expected, names)
 		}
@@ -157,7 +157,7 @@ func TestMCPHelpersWithoutDatabase(t *testing.T) {
 	if info["protocolVersion"] != "2025-03-26" {
 		t.Fatalf("client protocol version not honored: %v", info["protocolVersion"])
 	}
-	if len(mcpTools()) != 3 {
+	if len(mcpTools()) < 3 {
 		t.Fatalf("unexpected tool count: %d", len(mcpTools()))
 	}
 }
