@@ -15,11 +15,11 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
  let directory,service,upstream,browser,context,page,peer,doc,png;
  const requests=[],errors=[];let cancelled=0;
  const conversation=target=>target.locator('.chat-document-session:not([hidden]) .chat-conversation-instance:not([hidden]) .ai-chat');
- const openAI=async target=>{if(!await conversation(target).isVisible())await target.getByRole('button',{name:'AI 对话',exact:true}).click();};
+ const openAI=async target=>{await expect(target.locator('.reader-container .markdown-body h1')).toBeVisible();await expect(async()=>{if(!await conversation(target).isVisible())await target.getByRole('button',{name:'AI 对话',exact:true}).click();await expect(conversation(target)).toBeVisible({timeout:1000});}).toPass({timeout:10000});};
  const history=()=>page.getByRole('dialog',{name:'会话历史',exact:true});
  async function api(target,route,method='GET',data){const response=await target.request.fetch(origin+route,{method,data,headers:{'X-Folio-Request':'1','X-Folio-Device':await target.evaluate(()=>localStorage.getItem('folio-device'))||'default'}});expect(response.ok()).toBe(true);return response.json();}
  async function ask(question,done=true){const c=conversation(page);await c.getByRole('textbox',{name:'AI 对话内容'}).fill(question);await c.getByRole('button',{name:'发送',exact:true}).click();if(done){await expect(c.locator('.chat-turn-status').last()).toHaveText('回答完成');}}
- async function showHistory(){await conversation(page).getByRole('button',{name:'会话历史',exact:true}).click();await expect(history()).toBeVisible();}
+ async function showHistory(){await openAI(page);await conversation(page).getByRole('button',{name:'会话历史',exact:true}).click();await expect(history()).toBeVisible();}
  async function newSession(){await conversation(page).getByRole('button',{name:'新建会话',exact:true}).click();await expect(conversation(page).locator('.chat-turn')).toHaveCount(0);await expect(conversation(page).getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('');}
  async function chooseHistory(title){await history().getByRole('textbox',{name:'搜索会话历史'}).fill(title);const item=history().locator('.history-item').filter({hasText:title});await expect(item).toHaveCount(1);await item.locator('.history-open').click();await expect(history()).toHaveCount(0);}
  async function readTurns(target,sessionId){return api(target,'/api/ai/conversations?'+new URLSearchParams({path:doc.path,sessionId}));}
