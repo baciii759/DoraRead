@@ -55,7 +55,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
     }
     const question = input.prompt.slice(input.prompt.lastIndexOf('用户本次提问：\n') + '用户本次提问：\n'.length);
     if (question === '保持生成') {
-     res.write('event: delta\ndata: {"text":"尚未完成的回答。"}\n\n');
+     res.flushHeaders();res.write('event: delta\ndata: {"text":"尚未完成的回答。"}\n\n');res.write(': '+ ' '.repeat(4096)+'\n\n');
      const timer = setTimeout(() => res.end('event: done\ndata: {}\n\n'), 30000); res.on('close', () => { canceled++; clearTimeout(timer); }); return;
     }
     res.end('event: reasoning\ndata: {"text":"已核对相关上下文。"}\n\nevent: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {"usage":{"input_tokens":4096,"cached_tokens":3072,"output_tokens":128}}\n\n');
@@ -156,6 +156,10 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
    expect(prompts.at(-1).reasoning_effort).toBe('high'); await expect(chat(page).locator('.thinking-panel').last()).toContainText('已核对相关上下文');
    await reloadPage(); await openAI(page); await expect(chat(page).locator('.thinking-panel').last()).toContainText('已核对相关上下文');
    await expect(chat(page).getByRole('button',{name:'回答模型',exact:true})).toContainText('High');
+   await chat(page).getByRole('button',{name:'展开提问窗口',exact:true}).click();
+   const expanded=page.locator('.ai-modal');
+   await expect(expanded.getByRole('button',{name:'回答模型',exact:true})).toContainText('High');
+   await expanded.getByRole('button',{name:'关闭',exact:true}).click();
   });
  });
 }

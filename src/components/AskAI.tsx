@@ -97,8 +97,8 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
     } catch { /* The visible answer remains available to copy or save. */ }
   }, [draft, draftKey]);
   useEffect(() => {
-    if (draft.reasoningEffort && !reasoningOptions.includes(draft.reasoningEffort)) setDraft(previous => ({ ...previous, reasoningEffort: '' }));
-  }, [draft.model, reasoningKey, draft.reasoningEffort]);
+    if (catalog?.models.includes(draft.model) && draft.reasoningEffort && !reasoningOptions.includes(draft.reasoningEffort)) setDraft(previous => ({ ...previous, reasoningEffort: '' }));
+  }, [catalog, draft.model, reasoningKey, draft.reasoningEffort]);
   async function addFiles(files: File[]) {
     if(blocked || !context.sessionId || !files.length) return;
     if((draft.attachments?.length||0)+files.length>8){setError('每次最多发送 8 个附件');return;}

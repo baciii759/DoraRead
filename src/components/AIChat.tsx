@@ -157,8 +157,8 @@ function ChatConversation(props: ConversationProps) {
   const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, documentVersion: doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: scope === 'none' ? undefined : citation, anchor: scope === 'none' ? { quote: '', start: 0, prefix: '', suffix: '' } : (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
 
   useEffect(() => {
-    if (reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
-  }, [model, reasoningKey, reasoningEffort]);
+    if (catalog?.models.includes(model) && reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
+  }, [catalog, model, reasoningKey, reasoningEffort]);
   useEffect(() => {
     const pending = props.pendingEdit;
     if (!pending) {
