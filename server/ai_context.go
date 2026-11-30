@@ -287,7 +287,7 @@ func (s *Server) budgetContext(ctx context.Context, request contextRequest, dryR
 	}
 	full := plan.InputTokens
 	fixed := requestTokenEstimate(request, nil)
-	if fixed > plan.InputBudget || !contextMediaFits(contextFiles(request.Input, request.Files, nil)) {
+	if fixed > plan.InputBudget && (plan.CountMethod != "provider" || full > plan.InputBudget) || !contextMediaFits(contextFiles(request.Input, request.Files, nil)) {
 		plan.Note = "文档、规则、附件或本轮问题已经超过可用输入预算，请缩小范围。"
 		return nil, plan, fail(413, plan.Note)
 	}
@@ -334,7 +334,9 @@ func (s *Server) budgetContext(ctx context.Context, request contextRequest, dryR
 			}
 		}
 	}
-	plan.InputTokens, plan.CountMethod = s.countContextRequest(ctx, request, history, dryRun)
+	if plan.Summary != nil || len(plan.ExcludedIDs) > 0 {
+		plan.InputTokens, plan.CountMethod = s.countContextRequest(ctx, request, history, dryRun)
+	}
 	if !dryRun && (plan.InputTokens > plan.InputBudget || !contextMediaFits(contextFiles(request.Input, request.Files, history))) {
 		plan.Note = "保留最近问答后仍超过预算，请缩小文档或附件范围。"
 		return nil, plan, fail(413, plan.Note)

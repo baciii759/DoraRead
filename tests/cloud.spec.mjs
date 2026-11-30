@@ -57,12 +57,12 @@ test.describe.serial('Web and desktop share the CVM library', () => {
     await writeFile(path.join(nativeData, 'cloud-auth.json'), JSON.stringify({ token: cookie.value }));
     desktop = await electron.launch({ args: [project], env: { ...process.env, FOLIO_ALLOW_MULTIPLE: '1', FOLIO_DATA_DIR: nativeData } }); appPage = await desktop.firstWindow(); appPage.on('pageerror', error => errors.push(error.message));
     await expect(appPage.locator('.markdown-body h1')).toHaveText('云端资料'); await expect(appPage.locator('.thread-message')).toHaveCount(1);
-    await appPage.locator('.comment-quote').click(); await appPage.getByRole('textbox', { name: '回复评论', exact: true }).fill('来自桌面 App 的回复。'); await appPage.getByRole('button', { name: '发送回复' }).click();
+    await appPage.locator('.comment-quote').click(); await appPage.getByRole('textbox', { name: '回复评论（支持 Markdown）', exact: true }).fill('来自桌面 App 的回复。'); await appPage.getByRole('button', { name: '发送回复' }).click();
     await expect(page.locator('.thread-message')).toHaveCount(2);
     await desktopCommand('source'); const editor = appPage.getByRole('textbox', { name: 'Markdown 源文', exact: true }); await editor.fill((await editor.inputValue()).replace('# 云端资料', '# 桌面修改后的资料')); await desktopCommand('save'); await desktopCommand('source');
     await expect(page.locator('.markdown-body h1')).toHaveText('桌面修改后的资料');
     await page.getByRole('button', { name: '源文视图' }).click(); const webEditor = page.getByRole('textbox', { name: 'Markdown 源文', exact: true }); await webEditor.fill((await webEditor.inputValue()) + '\n\nWeb 端补充的内容。'); await page.locator('.source-heading').getByRole('button', { name: '保存', exact: true }).click(); await page.getByRole('button', { name: '阅读视图' }).click();
-    await expect(appPage.locator('.markdown-body')).toContainText('Web 端补充的内容。');
+    await expect(appPage.locator('.reader-container .markdown-body')).toContainText('Web 端补充的内容。');
   });
 
   test('preserves an unsaved draft when the other client changes the file', async () => {
@@ -70,12 +70,12 @@ test.describe.serial('Web and desktop share the CVM library', () => {
     await desktopCommand('source'); const nativeEditor = appPage.getByRole('textbox', { name: 'Markdown 源文', exact: true }); await nativeEditor.fill((await nativeEditor.inputValue()) + '\n\n桌面已保存的新版本。'); await desktopCommand('save'); await desktopCommand('source');
     await expect(page.locator('.external-change')).toBeVisible(); await page.locator('.source-heading').getByRole('button', { name: '保存', exact: true }).click();
     await expect(page.getByText(/文件已在另一端修改/)).toBeVisible(); await expect(editor).toHaveValue(/尚未保存的 Web 草稿/);
-    await page.getByRole('button', { name: '重新载入', exact: true }).click(); await page.getByRole('button', { name: '放弃源文修改' }).click(); await page.getByRole('button', { name: '阅读视图' }).click(); await expect(page.locator('.markdown-body')).toContainText('桌面已保存的新版本。');
+    await page.getByRole('button', { name: '重新载入', exact: true }).click(); await page.getByRole('button', { name: '放弃源文修改' }).click(); await page.getByRole('button', { name: '阅读视图' }).click(); await expect(page.locator('.reader-container .markdown-body')).toContainText('桌面已保存的新版本。');
   });
 
   test('server restart retains both file changes and discussion data', async () => {
     const exited = new Promise(resolve => server.once('exit', resolve)); server.kill(); await exited; startServer(); await ready(); await page.reload();
-    await expect(page.locator('.markdown-body h1')).toHaveText('桌面修改后的资料'); await expect(page.locator('.thread-message')).toHaveCount(2); await expect(page.locator('.markdown-body')).toContainText('桌面已保存的新版本。');
+    await expect(page.locator('.markdown-body h1')).toHaveText('桌面修改后的资料'); await expect(page.locator('.thread-message')).toHaveCount(2); await expect(page.locator('.reader-container .markdown-body')).toContainText('桌面已保存的新版本。');
     expect(errors).toEqual([]);
     const database = new DatabaseSync(path.join(directory, 'data/folio.db'), { readOnly: true });
     try {

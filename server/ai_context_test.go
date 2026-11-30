@@ -221,6 +221,10 @@ func TestContextProviderCountCanKeepFullHistoryThatAnEstimateWouldCompress(t *te
 	s, _ := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tokens" {
 			counts++
+			if counts > 1 {
+				http.Error(w, "token counter unavailable", 502)
+				return
+			}
 			jsonResponse(w, 200, Object{"input_tokens": 100})
 			return
 		}
@@ -236,7 +240,7 @@ func TestContextProviderCountCanKeepFullHistoryThatAnEstimateWouldCompress(t *te
 		turns = append(turns, contextTurn{ID: fmt.Sprint(i), Turn: AITurn{Question: "q", Answer: strings.Repeat("a", 3000)}})
 	}
 	history, plan, err := s.budgetContext(context.Background(), contextRequest{Input: AIInput{Model: "test-model"}, History: turns, Render: historyText}, false)
-	if err != nil || len(history) != 10 || plan.CountMethod != "provider" || plan.InputTokens != 100 || models != 0 || counts == 0 {
+	if err != nil || len(history) != 10 || plan.CountMethod != "provider" || plan.InputTokens != 100 || models != 0 || counts != 1 {
 		t.Fatal("exact counting was ignored", err, plan)
 	}
 }
