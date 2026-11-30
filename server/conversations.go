@@ -32,18 +32,20 @@ type ChatUsage struct {
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
 }
 type ChatTurn struct {
-	ID          string           `json:"id"`
-	Context     ChatContext      `json:"context"`
-	Question    string           `json:"question"`
-	Answer      string           `json:"answer"`
-	Reasoning   string           `json:"reasoning,omitempty"`
-	Model       string           `json:"model"`
-	SkillIDs    []string         `json:"skillIds"`
-	Status      string           `json:"status"`
-	CreatedAt   int64            `json:"createdAt"`
-	SessionID   string           `json:"sessionId,omitempty"`
-	Attachments []ChatAttachment `json:"attachments,omitempty"`
-	Usage       *ChatUsage       `json:"usage,omitempty"`
+	TraceID      string           `json:"traceId,omitempty"`
+	ContextUsage *ContextUsage    `json:"contextUsage,omitempty"`
+	ID           string           `json:"id"`
+	Context      ChatContext      `json:"context"`
+	Question     string           `json:"question"`
+	Answer       string           `json:"answer"`
+	Reasoning    string           `json:"reasoning,omitempty"`
+	Model        string           `json:"model"`
+	SkillIDs     []string         `json:"skillIds"`
+	Status       string           `json:"status"`
+	CreatedAt    int64            `json:"createdAt"`
+	SessionID    string           `json:"sessionId,omitempty"`
+	Attachments  []ChatAttachment `json:"attachments,omitempty"`
+	Usage        *ChatUsage       `json:"usage,omitempty"`
 }
 
 func (s *Server) chatTurns(documentID, before string) ([]ChatTurn, bool, error) {
@@ -231,6 +233,12 @@ func (s *Server) conversationsAPI(w http.ResponseWriter, r *http.Request) (any, 
 	}
 	if strings.TrimSpace(turn.Question) == "" || len(turn.Question) > 12000 || len(turn.Answer) > 128000 || len(turn.Reasoning) > 160000 || len(turn.Model) > 100 || len(turn.SkillIDs) > 8 || len(turn.Context.Anchor.Quote) > 24000 || len(turn.Context.Anchor.Prefix) > 2000 || len(turn.Context.Anchor.Suffix) > 2000 || turn.Context.Anchor.Start < 0 {
 		return nil, fail(413, "对话内容过长，请复制保存回答后缩小提问范围")
+	}
+	if len(turn.TraceID) > 160 {
+		return nil, fail(400, "调用链标识无效")
+	}
+	if turn.ContextUsage != nil && (turn.ContextUsage.Window < 0 || turn.ContextUsage.InputTokens < 0 || turn.ContextUsage.InputTokens > 1<<40) {
+		return nil, fail(400, "上下文用量无效")
 	}
 	if turn.Usage != nil {
 		values := []int{turn.Usage.InputTokens, turn.Usage.CachedTokens, turn.Usage.OutputTokens, turn.Usage.TotalTokens, turn.Usage.ReasoningTokens}

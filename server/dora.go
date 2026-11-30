@@ -30,8 +30,6 @@ const (
 
 	defaultDoraPromptSlug  = "folio-reader-system"
 	defaultDoraCacheTTL    = 60 * time.Second
-	doraTraceOutputLimit   = 64 << 10
-	doraTraceRequestLimit  = 96 << 10
 	doraResourceHTTPClient = 8 * time.Second
 )
 
@@ -47,6 +45,7 @@ type DoraEvalService struct {
 	headers      map[string]string
 	cacheTTL     time.Duration
 	traceAsync   bool
+	tracesWG     sync.WaitGroup
 	skillsMu     sync.RWMutex
 	skillsCache  []doraSkill
 	skillsExpiry time.Time
@@ -416,6 +415,7 @@ func (s *Server) startAITrace(name, input, sessionID string) *aiTrace {
 	if s.dora == nil {
 		return nil
 	}
+	s.dora.tracesWG.Add(1)
 	trace := s.dora.client.StartTrace(name, doraTraceText(input))
 	trace.SessionID = limitTextBytes(sessionID, 200)
 	trace.UserID = limitTextBytes(s.account.Username, 200)
@@ -434,6 +434,11 @@ func (s *aiTraceSpan) End(output string, err error) {
 	if s == nil || s.span == nil {
 		return
 	}
+	if response, ok := s.span.Attributes["doraeval.call.response"].(map[string]any); ok {
+		if answer, ok := response["answer"].(string); ok {
+			output = answer
+		}
+	}
 	s.span.End(doraTraceText(output), err)
 }
 
@@ -443,6 +448,7 @@ func (t *aiTrace) finish(output string, err error) {
 	}
 	t.once.Do(func() {
 		flush := func() {
+			defer t.service.tracesWG.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if uploadErr := t.trace.Flush(ctx, doraTraceText(output), err); uploadErr != nil {
@@ -457,13 +463,7 @@ func (t *aiTrace) finish(output string, err error) {
 	})
 }
 
-func doraTraceText(value string) string {
-	value = strings.TrimSpace(value)
-	if len(value) <= doraTraceRequestLimit {
-		return value
-	}
-	return limitTextBytes(value, doraTraceRequestLimit) + "\n...[truncated]"
-}
+func doraTraceText(value string) string { return strings.TrimSpace(value) }
 
 // tracedSSE forwards the upstream byte stream while collecting only the event
 // text needed for the DoraEval LLM span. It never delays the response path.

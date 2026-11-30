@@ -22,6 +22,17 @@ const jsonRequest = {
   body: JSON.stringify({ prompt: 'hello' }),
 };
 
+test('passes the context output reserve and reasoning effort to Responses', async t => {
+  let captured;
+  const url = await start(t, { responses: { create: async function* (input) { captured = input; yield { type: 'response.completed' }; } } });
+  const response = await fetch(url, { ...jsonRequest, body: JSON.stringify({ prompt: 'complete history', max_output_tokens: 1024, reasoning_effort: 'low' }) });
+  assert.equal(response.status, 200); await response.text();
+  assert.equal(captured.max_output_tokens, 1024);
+  assert.equal(captured.reasoning.effort, 'low');
+  const invalid = await fetch(url, { ...jsonRequest, body: JSON.stringify({ prompt: 'question', max_output_tokens: -1 }) });
+  assert.equal(invalid.status, 400);
+});
+
 test('sends text before the upstream finishes and combines all input types in order', { timeout: 5000 }, async t => {
   const finish = Promise.withResolvers();
   t.after(() => finish.resolve());

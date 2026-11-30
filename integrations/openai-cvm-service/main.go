@@ -107,6 +107,9 @@ func main() {
 		log.Fatal(err)
 	}
 	service := newService(config, key, newClient(config))
+	if config.GatewayURL != "" {
+		service.gateway = loadGatewaySettings(*file)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := service.refreshModels(ctx); err != nil {
 		log.Print("OpenAI model catalog unavailable; retaining configured models")

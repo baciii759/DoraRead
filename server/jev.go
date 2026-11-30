@@ -131,6 +131,10 @@ func (j *JevClient) route(ctx context.Context, input AIInput, title string) (jev
 			},
 		},
 	}
+	state, _ := ctx.Value(contextCallKey{}).(contextCall)
+	if state.Span != nil && state.Span.span != nil {
+		state.Span.span.SetRequest(Object{"stage": "route_jev", "request": request})
+	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return jevDecision{}, fail(500, "无法生成 Jev 路由请求")
@@ -149,12 +153,19 @@ func (j *JevClient) route(ctx context.Context, input AIInput, title string) (jev
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return jevDecision{}, fmt.Errorf("Jev returned %d: %s", response.StatusCode, strings.TrimSpace(string(detail)))
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+		failure := &upstreamCallError{Status: response.StatusCode, Message: "意图路由服务暂时无法完成请求", Body: string(detail), RequestID: response.Header.Get("X-Request-ID")}
+		if state.Span != nil && state.Span.span != nil {
+			state.Span.span.AddEvent("route fallback", failure.Diagnostics())
+		}
+		return jevDecision{}, failure
 	}
 	var value jevResponse
 	if err := json.NewDecoder(io.LimitReader(response.Body, 256<<10)).Decode(&value); err != nil {
 		return jevDecision{}, errors.New("Jev returned an unreadable decision")
+	}
+	if state.Span != nil && state.Span.span != nil {
+		state.Span.span.SetResponse(value)
 	}
 	answer, ok := value.Answers["action"]
 	if !ok || answer.Type != "choice" || answer.Choice != "answer" && answer.Choice != "edit" {

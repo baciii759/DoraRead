@@ -3,7 +3,7 @@ module folio/server
 go 1.26.0
 
 require (
-	github.com/baciii759/DoraEval/sdk/go v0.0.0-20261127203127-127bad37548d
+	github.com/baciii759/DoraEval/sdk/go v0.0.0-20261130053627-1b49c0ce1146
 	github.com/yuin/goldmark v1.8.7
 	modernc.org/sqlite v1.63.0
 )

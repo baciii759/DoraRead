@@ -28,6 +28,7 @@ const (
 )
 
 type DocumentEditInput struct {
+	ContextInput    *AIInput         `json:"-"`
 	Path            string           `json:"path"`
 	Version         string           `json:"version"`
 	Instruction     string           `json:"instruction"`
@@ -642,6 +643,26 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 	data := documentEditPromptData(input, draft, history)
 	basePrompt := "请编辑以下文档。documentContent 是当前完整草稿，instruction 是初始要求，feedback 是之后的逐轮修改要求。只输出最小编辑补丁：\n" + string(data)
 	instructions := s.promptFor(r.Context(), doraPromptEdit, trace) + "\n\n" + skills
+	var contextPlan *ContextPlan
+	if input.ContextInput != nil && input.ContextInput.prepared != nil {
+		state := input.ContextInput
+		raw := state.prepared.RawHistory
+		request := contextRequest{Input: *state, History: raw, Instructions: instructions, Format: documentEditFormat(), Sections: []ContextSection{{ID: "system", Title: "编辑规则与 Skill", Content: instructions}, {ID: "document", Title: "当前完整草稿", Content: draft}, {ID: "question", Title: "本轮编辑要求", Content: input.Instruction}}, Render: func(turns []AITurn) string {
+			items := []SupplementTurn{}
+			for _, turn := range turns {
+				items = append(items, SupplementTurn{Question: turn.Question, Answer: turn.Answer})
+			}
+			return "请编辑以下文档。只输出最小编辑补丁：\n" + string(documentEditPromptData(input, draft, items))
+		}}
+		planned, plan, budgetErr := s.budgetContext(r.Context(), request, false)
+		if budgetErr != nil {
+			failEdit(budgetErr)
+			return
+		}
+		contextPlan = plan
+		basePrompt = request.Render(planned)
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	controller := http.NewResponseController(w)
@@ -657,6 +678,11 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 			w.WriteHeader(http.StatusOK)
 		}
 		streamReady = true
+		if contextPlan != nil {
+			if err := send("context", contextPlanMetadata(contextPlan)); err != nil {
+				return
+			}
+		}
 		if err := send("stage", Object{"text": fmt.Sprintf("已读取文档（%d 字节），正在连接模型", len(source))}); err != nil {
 			return
 		}
@@ -688,7 +714,15 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 			llmSpan.span.Model = input.Model
 			llmSpan.span.Provider = "openai-compatible"
 		}
-		response, err := s.ai.stream(ctx, input.Model, prompt, instructions, documentEditFormat())
+		callCtx := withCallTrace(ctx, trace, llmSpan, "document_edit", contextPlan)
+		if contextPlan == nil {
+			callCtx = withContextOutput(callCtx, 8192)
+		}
+		effort := ""
+		if input.ContextInput != nil {
+			effort = input.ContextInput.ReasoningEffort
+		}
+		response, err := s.ai.streamMedia(callCtx, input.Model, prompt, instructions, effort, documentEditFormat(), nil)
 		if err != nil {
 			llmSpan.End("", err)
 			failEdit(err)

@@ -116,7 +116,7 @@ export default function AISupplement({ context, result, skillIds, model, history
     const singleTurn = conversationScope === 'turn';
     pushStep(singleTurn ? '准备读取文档全文与当前轮问答' : '准备读取文档全文与会话记录');
     try {
-      const value = await streamSupplement({ path: context.path, version: context.version, anchor: context.anchor, question: result.question, answer: result.answer, history: singleTurn ? [] : conversation, sessionId: singleTurn ? undefined : context.sessionId, conversationScope, model: selectedModel, skillIds, mode, targetId: mode === 'auto' ? '' : targetId }, controller.signal, handleProgress);
+      const value = await streamSupplement({ path: context.path, version: context.version, anchor: context.anchor, question: result.question, answer: result.answer, history: singleTurn ? [] : conversation, sessionId: context.sessionId, turnId: result.turnId, conversationScope, model: selectedModel, skillIds, mode, targetId: mode === 'auto' ? '' : targetId }, controller.signal, handleProgress);
       if (alive.current && !controller.signal.aborted) setPreview(value);
     } catch (error) {
       if (alive.current && !controller.signal.aborted) setError((error as Error).message);

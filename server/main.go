@@ -74,6 +74,9 @@ type Account struct {
 	SigningKey   string `json:"signingKey"`
 }
 type Server struct {
+	contextPolicy        *ContextPolicy
+	contextMu            sync.Mutex
+	contextActive        map[string]bool
 	mu                   sync.Mutex
 	data, static, origin string
 	db                   *sql.DB
@@ -168,6 +171,9 @@ func loadServer(data, static, origin string) (*Server, error) {
 	s.db = db
 	if err = s.loadLibrary(); err != nil {
 		_ = db.Close()
+		return nil, err
+	}
+	if err := s.configureContextPolicy(); err != nil {
 		return nil, err
 	}
 	if err := s.configureAI(); err != nil {
@@ -1238,5 +1244,14 @@ func main() {
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		_ = server.Close()
+	}
+	if s.dora != nil {
+		done := make(chan struct{})
+		go func() { s.dora.tracesWG.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(6 * time.Second):
+			log.Print("DoraEval trace shutdown wait expired")
+		}
 	}
 }

@@ -39,6 +39,8 @@ type AIModelDetail struct {
 	Label           string   `json:"label"`
 	Multimodal      bool     `json:"multimodal"`
 	ContextWindow   int      `json:"context_window"`
+	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
+	TokenCounting   bool     `json:"token_counting,omitempty"`
 	ContextLabel    string   `json:"context_label"`
 	ReasoningEffort []string `json:"reasoning_effort,omitempty"`
 }
@@ -53,6 +55,12 @@ type AITurn struct {
 	AttachmentIDs []string `json:"attachmentIds,omitempty"`
 }
 type AIInput struct {
+	ContextMode     string     `json:"contextMode,omitempty"`
+	ContextDetails  bool       `json:"contextDetails,omitempty"`
+	TruncateHistory bool       `json:"truncateHistory,omitempty"`
+	TurnID          string     `json:"turnId,omitempty"`
+	PendingTurns    []ChatTurn `json:"pendingTurns,omitempty"`
+	prepared        *preparedAnswer
 	Path            string            `json:"path"`
 	Version         string            `json:"version"`
 	DocumentVersion string            `json:"documentVersion,omitempty"`
@@ -105,6 +113,10 @@ func aiError(w http.ResponseWriter, err error) {
 }
 
 func aiErrorDetails(err error) (int, string) {
+	var upstream *upstreamCallError
+	if errors.As(err, &upstream) {
+		return 502, upstream.Message
+	}
 	code, message := 502, "AI 暂时无法完成这次操作，请稍后重试"
 	var api apiError
 	if errors.As(err, &api) {
@@ -150,7 +162,15 @@ func (a *AIBridge) stream(ctx context.Context, model, prompt, instructions strin
 	return a.streamMedia(ctx, model, prompt, instructions, "", format, nil)
 }
 func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions, reasoningEffort string, format Object, files []attachmentBlob) (*http.Response, error) {
+	state, _ := ctx.Value(contextCallKey{}).(contextCall)
+	span := state.Span
+	if span == nil && state.Trace != nil {
+		span = state.Trace.startSpan(doraeval.SpanLLM, "LLM "+state.Stage+" "+model, prompt)
+	}
 	input := Object{"model": model, "prompt": prompt, "instructions": instructions}
+	if state.Output > 0 {
+		input["max_output_tokens"] = state.Output
+	}
 	if reasoningEffort != "" {
 		input["reasoning_effort"] = reasoningEffort
 	}
@@ -161,12 +181,37 @@ func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions,
 	if err != nil {
 		return nil, err
 	}
+	if span != nil && span.span != nil {
+		span.span.Model = model
+		span.span.Provider = "openai-compatible"
+		snapshot := Object{}
+		for key, value := range input {
+			snapshot[key] = value
+		}
+		snapshot["reasoning_effort"] = reasoningEffort
+		snapshot["format"] = format
+		snapshot["stage"] = state.Stage
+		snapshot["captureLevel"] = "application"
+		snapshot["context"] = contextPlanMetadata(state.Plan)
+		attachments := []ChatAttachment{}
+		for _, file := range files {
+			attachments = append(attachments, file.ChatAttachment)
+		}
+		snapshot["attachments"] = attachments
+		span.span.SetRequest(snapshot)
+	}
 	contentType := "application/json"
 	if len(files) > 0 {
 		var buffer bytes.Buffer
 		writer := multipart.NewWriter(&buffer)
 		for key, value := range map[string]string{"model": model, "prompt": prompt, "instructions": instructions} {
 			if err := writer.WriteField(key, value); err != nil {
+				return nil, err
+			}
+		}
+
+		if state.Output > 0 {
+			if err := writer.WriteField("max_output_tokens", fmt.Sprint(state.Output)); err != nil {
 				return nil, err
 			}
 		}
@@ -201,17 +246,37 @@ func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions,
 		return nil, err
 	}
 	request.Header.Set("Content-Type", contentType)
+	if state.Trace != nil {
+		request.Header.Set("X-Folio-Diagnostics", "1")
+	}
 	client := a.Client
 	if len(files) > 0 {
 		copy := *a.Client
 		copy.Timeout = 360 * time.Second
 		client = &copy
 	}
+	var httpSpan *aiTraceSpan
+	if span != nil && span.trace != nil && span.trace.trace != nil {
+		httpSpan = &aiTraceSpan{trace: span.trace, span: span.trace.trace.StartChildSpan(span.span.ID, doraeval.SpanTool, "AI gateway HTTP", "")}
+		httpSpan.span.SetRequest(Object{"method": "POST", "url": a.URL + "/api/chat", "contentType": contentType, "bodyBytes": len(body), "bodyHash": digest(body)})
+		request.Header.Set("X-Folio-Trace-ID", span.trace.trace.ID)
+		request.Header.Set("X-Folio-Span-ID", httpSpan.span.ID)
+	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, fail(503, "AI 服务暂时无法连接，请稍后重试")
+		failure := &upstreamCallError{Message: "AI 服务暂时无法连接，请稍后重试", Cause: err}
+		httpSpan.End("", failure)
+		span.End("", failure)
+		return nil, failure
+	}
+	if httpSpan != nil && httpSpan.span != nil {
+		httpSpan.span.SetResponse(Object{"httpStatus": response.StatusCode, "requestId": response.Header.Get("X-Request-ID")})
 	}
 	if response.StatusCode != 200 {
+		httpSpan.End(fmt.Sprintf("HTTP %d", response.StatusCode), nil)
+	}
+	if response.StatusCode != 200 {
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 		_ = response.Body.Close()
 		message := "OpenAI 暂时无法完成这次提问，请稍后重试"
 		switch response.StatusCode {
@@ -224,12 +289,17 @@ func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions,
 		case 404:
 			message = "当前账号无法使用所选模型"
 		}
-		return nil, fail(502, message)
+		recordRejectedProvider(span, httpSpan, raw)
+		failure := &upstreamCallError{Status: response.StatusCode, Message: message, RequestID: response.Header.Get("X-Request-ID"), Body: string(raw)}
+		httpSpan.End(string(raw), failure)
+		span.End("", failure)
+		return nil, failure
 	}
 	if !strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		_ = response.Body.Close()
 		return nil, fail(502, "AI 服务返回了无法读取的回答")
 	}
+	response.Body = newDiagnosticBody(response.Body, span, httpSpan)
 	return response, nil
 }
 
@@ -289,6 +359,14 @@ func (a *AIBridge) models(ctx context.Context) (AIModels, error) {
 	return catalog, nil
 }
 func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/ai/context/preview" {
+		s.serveContextPreview(w, r)
+		return
+	}
+	if r.URL.Path == "/api/ai/context/turn" {
+		s.serveTurnContext(w, r)
+		return
+	}
 	sendError := func(code int, message string) { jsonResponse(w, code, Object{"error": message}) }
 	if r.URL.Path == "/api/ai/skills/import" {
 		s.serveSkillArchive(w, r)
@@ -352,35 +430,23 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input AIInput
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&input); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); err != nil {
 		sendError(400, "提问内容无效或过长")
 		return
 	}
-	if err := input.normalizeEffort(); err != nil {
-		sendError(400, err.Error())
+	if err := validateAIInput(&input); err != nil {
+		aiError(w, err)
 		return
 	}
-	input.Question = strings.TrimSpace(input.Question)
-	if input.Scope == "" {
-		input.Scope = "selection"
-	}
-	if !validAIScope(input.Scope) {
-		sendError(400, "请选择有效的提问范围")
+
+	unlock, lockErr := s.lockContextSession(&input)
+	if lockErr != nil {
+		aiError(w, lockErr)
 		return
 	}
-	if input.Question == "" || len(input.Question) > 12000 || (input.Scope != "none" && strings.TrimSpace(input.Anchor.Quote) == "") || len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 || len(input.History) > 8 {
-		sendError(400, "请选择一段文字，问题与选区请保持在允许长度内")
-		return
-	}
-	total := 0
-	for _, turn := range input.History {
-		total += len(turn.Question) + len(turn.Answer)
-	}
-	if total > 60000 {
-		sendError(400, "历史问答过长，请开始新的提问")
-		return
-	}
-	trace := s.startAITrace("FolioReaderAsk", input.Question, input.SessionID)
+	defer unlock()
+	trace := s.traceInput(w, "FolioReaderAsk", input)
+	r = r.WithContext(withCallTrace(r.Context(), trace, nil, "answer", nil))
 	s.serveAnswerWithTrace(w, r, input, trace, false, false)
 }
 
@@ -389,60 +455,9 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 		trace.finish("", err)
 		if streamStarted {
 			sendAIStreamError(w, err)
-			return
+		} else {
+			aiError(w, err)
 		}
-		aiError(w, err)
-	}
-	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document context", input.Path)
-	s.mu.Lock()
-	doc, err := s.document(input.Path)
-	title := ""
-	var fullContent string
-	var files []attachmentBlob
-	var citation *CommentCitation
-	if err == nil {
-		title = doc.Title
-		if input.Scope != "none" && doc.Version != input.Version {
-			err = fail(409, "原文已更新，请重新选择文字后提问")
-		}
-		if err == nil && input.Scope == "document" {
-			var content []byte
-			content, err = s.contents(doc)
-			if err == nil && len(content) > maxAIContextBytes {
-				err = fail(413, "文档超过 512 KB，暂不能全文提问；请改用选区范围")
-			}
-			fullContent = string(content)
-		}
-		if err == nil && input.Scope != "none" {
-			citation, err = s.resolveCommentCitation(doc, input.CommentCitation)
-		}
-		if err == nil {
-			files, err = s.aiAttachments(doc.ID, input)
-		}
-	}
-	s.mu.Unlock()
-	if err == nil && input.Scope == "none" {
-		documentSpan.End("document not referenced", nil)
-	} else if err == nil {
-		documentSpan.End(fmt.Sprintf("%s, %d bytes", title, len(fullContent)), nil)
-	} else {
-		documentSpan.End("", err)
-	}
-	if err != nil {
-		failTrace(err)
-		return
-	}
-	skillSpan := trace.startSpan(doraeval.SpanRetriever, "load selected skills", strings.Join(input.SkillIDs, ","))
-	skillRules, err := s.skillInstructions(r.Context(), input.SkillIDs)
-	if err != nil {
-		skillSpan.End("", err)
-		failTrace(err)
-		return
-	}
-	skillSpan.End(fmt.Sprintf("%d bytes", len(skillRules)), nil)
-	if err := s.checkAIModel(r.Context(), input.Model, input.ReasoningEffort); err != nil {
-		failTrace(err)
-		return
 	}
 	if !slotHeld {
 		select {
@@ -453,64 +468,49 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 			return
 		}
 	}
-	// The selected passage is quoted data, separate from the user's actual question.
-	data := Object{"previousQuestions": input.History}
-	if input.Scope != "none" {
-		data["documentTitle"] = title
-		data["selectedText"] = input.Anchor.Quote
-		data["before"] = input.Anchor.Prefix
-		data["after"] = input.Anchor.Suffix
-		if citation != nil {
-			data["commentCitation"] = citation
+	prepared := input.prepared
+	var err error
+	if prepared == nil {
+		prepared, err = s.prepareAnswerContext(r.Context(), input, trace, false)
+		if err != nil {
+			failTrace(err)
+			return
 		}
 	}
-	if len(files) > 0 {
-		available := []ChatAttachment{}
-		for _, file := range files {
-			available = append(available, file.ChatAttachment)
-		}
-		data["availableAttachments"] = available
-		data["currentAttachmentIds"] = input.AttachmentIDs
+	input = prepared.Input
+	if err = s.checkAIModel(r.Context(), input.Model, input.ReasoningEffort); err != nil {
+		failTrace(err)
+		return
 	}
-	if input.Scope == "document" {
-		data["documentContent"] = fullContent
+	if trace != nil && trace.trace != nil {
+		trace.trace.SessionID = input.SessionID
 	}
-	var passage bytes.Buffer
-	encoder := json.NewEncoder(&passage)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(data)
-	referenceLabel := "引用资料：\n"
-	if input.Scope == "none" {
-		referenceLabel = "对话资料：\n"
-	}
-	prompt := referenceLabel + passage.String() + "\n\n用户本次提问：\n" + input.Question
 	timeout := 180 * time.Second
-	if len(files) > 0 {
+	if len(prepared.Files) > 0 {
 		timeout = 360 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
-	instructions := s.promptFor(ctx, doraPromptReader, trace) + skillRules
-	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prompt)
-	if llmSpan != nil && llmSpan.span != nil {
-		llmSpan.span.Model = input.Model
-		llmSpan.span.Provider = "openai-compatible"
-	}
-	response, err := s.ai.streamMedia(ctx, input.Model, prompt, instructions, input.ReasoningEffort, nil, files)
+	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prepared.Prompt)
+	ctx = withCallTrace(ctx, trace, llmSpan, "answer", prepared.Plan)
+	response, err := s.ai.streamMedia(ctx, input.Model, prepared.Prompt, prepared.Instructions, input.ReasoningEffort, nil, prepared.Files)
 	if err != nil {
 		llmSpan.End("", err)
 		failTrace(err)
 		return
 	}
+
 	defer response.Body.Close()
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
+	_ = supplementEvent(w, controller, "context", contextPlanMetadata(prepared.Plan))
 	streamTrace := &tracedSSE{span: llmSpan}
 	var streamErr error
 	defer func() {
+		_ = response.Body.Close()
 		err := streamTrace.finish(streamErr)
 		trace.finish(streamTrace.output.String(), err)
 	}()
@@ -520,13 +520,18 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 		if n > 0 {
 			_, _ = streamTrace.Write(buffer[:n])
 			if _, err := w.Write(buffer[:n]); err != nil {
+				streamErr = err
 				return
 			}
-			if controller.Flush() != nil {
+			if err := controller.Flush(); err != nil {
+				streamErr = err
 				return
 			}
 		}
 		if readErr != nil {
+			if ctx.Err() != nil {
+				streamErr = ctx.Err()
+			}
 			if readErr != io.EOF && ctx.Err() == nil {
 				streamErr = readErr
 				_, _ = fmt.Fprint(w, "event: error\ndata: {\"message\":\"回答连接已中断，已保留收到的内容\"}\n\n")

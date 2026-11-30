@@ -1,6 +1,6 @@
 {
   "name": "folio-reader",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "private": true,
   "type": "module",
   "description": "DoraRead — 有留白的 Markdown 阅读与批注",

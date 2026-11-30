@@ -15,24 +15,25 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
  let directory,service,upstream,browser,context,page,peer,doc,png;
  const requests=[],errors=[];let cancelled=0;
  const conversation=target=>target.locator('.chat-document-session:not([hidden]) .chat-conversation-instance:not([hidden]) .ai-chat');
- const openAI=target=>target.getByRole('button',{name:'AI 对话',exact:true}).click();
+ const openAI=async target=>{await expect(target.locator('.reader-container .markdown-body h1')).toBeVisible();await expect(async()=>{if(!await conversation(target).isVisible())await target.getByRole('button',{name:'AI 对话',exact:true}).click();await expect(conversation(target)).toBeVisible({timeout:1000});}).toPass({timeout:10000});};
  const history=()=>page.getByRole('dialog',{name:'会话历史',exact:true});
  async function api(target,route,method='GET',data){const response=await target.request.fetch(origin+route,{method,data,headers:{'X-Folio-Request':'1','X-Folio-Device':await target.evaluate(()=>localStorage.getItem('folio-device'))||'default'}});expect(response.ok()).toBe(true);return response.json();}
  async function ask(question,done=true){const c=conversation(page);await c.getByRole('textbox',{name:'AI 对话内容'}).fill(question);await c.getByRole('button',{name:'发送',exact:true}).click();if(done){await expect(c.locator('.chat-turn-status').last()).toHaveText('回答完成');}}
- async function showHistory(){await conversation(page).getByRole('button',{name:'会话历史',exact:true}).click();await expect(history()).toBeVisible();}
+ async function showHistory(){await openAI(page);await conversation(page).getByRole('button',{name:'会话历史',exact:true}).click();await expect(history()).toBeVisible();}
  async function newSession(){await conversation(page).getByRole('button',{name:'新建会话',exact:true}).click();await expect(conversation(page).locator('.chat-turn')).toHaveCount(0);await expect(conversation(page).getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('');}
  async function chooseHistory(title){await history().getByRole('textbox',{name:'搜索会话历史'}).fill(title);const item=history().locator('.history-item').filter({hasText:title});await expect(item).toHaveCount(1);await item.locator('.history-open').click();await expect(history()).toHaveCount(0);}
  async function readTurns(target,sessionId){return api(target,'/api/ai/conversations?'+new URLSearchParams({path:doc.path,sessionId}));}
  test.beforeAll(async()=>{
   directory=await mkdtemp(path.join(tmpdir(),'folio-workbench-'));
   upstream=createServer(async(req,res)=>{
-   if(req.url==='/api/models'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({default_model:'test-model',models:['test-model','other-model']}));return;}
+   if(req.url==='/api/models'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({default_model:'test-model',models:['test-model','other-model'],model_details:{'test-model':{context_window:128000},'other-model':{context_window:128000}}}));return;}
    const chunks=[];for await(const chunk of req)chunks.push(chunk);const bytes=Buffer.concat(chunks);let input;
    if(req.headers['content-type']?.includes('multipart/form-data')){const form=await new Response(bytes,{headers:{'Content-Type':req.headers['content-type']}}).formData();input={prompt:form.get('prompt'),model:form.get('model'),instructions:form.get('instructions'),files:await Promise.all(form.getAll('files').map(async file=>({name:file.name,size:file.size,bytes:Buffer.from(await file.arrayBuffer())}))),format:form.has('format')?JSON.parse(form.get('format')):undefined};}
    else input=JSON.parse(bytes.toString());
    const marker='\n\n用户本次提问：\n',split=input.prompt.lastIndexOf(marker);input.question=split<0?'':input.prompt.slice(split+marker.length);if(split>=0)input.data=JSON.parse(input.prompt.slice(input.prompt.indexOf('\n')+1,split).trim());requests.push(input);
    res.writeHead(200,{'Content-Type':'text/event-stream'});
    if(input.question==='后台生成测试'){res.write('event: delta\ndata: {"text":"后台会话正在回答。"}\n\n');const timer=setTimeout(()=>res.end('event: done\ndata: {}\n\n'),30000);res.on('close',()=>{cancelled++;clearTimeout(timer);});return;}
+   if(input.format?.name==='agent_route'){res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify({action:'answer'})})+'\n\nevent: done\ndata: {}\n\n');return;}
    if(input.format){const plan={action:'existing',targetId:'h2',title:'',markdown:'根据问答整理的补充。',summary:'补充已有问题。'};res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify(plan)})+'\n\nevent: done\ndata: {}\n\n');return;}
    res.end('event: delta\ndata: '+JSON.stringify({text:'答复：'+input.question+'。\n\n这是本会话中的独立说明。'})+'\n\nevent: done\ndata: {}\n\n');
   });await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
@@ -49,12 +50,12 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
   await page.evaluate(path=>localStorage.setItem('folio-chat:'+path,JSON.stringify({question:'未发送的旧版草稿',scope:'document',model:'other-model',pending:[]})),doc.path);
   await api(page,'/api/session','PUT',{paths:[doc.path],active:doc.path});await api(page,'/api/prefs','PATCH',{theme:'dark'});await page.reload();await expect(page.locator('.reader-container .markdown-body h1')).toHaveText('会话验证');
   png=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const ctx=canvas.getContext('2d');ctx.fillStyle='#d63832';ctx.fillRect(0,0,32,32);return canvas.toDataURL('image/png').split(',')[1];}),'base64');
-  const peerContext=await browser.newContext({viewport:{width:1480,height:950}});await peerContext.addCookies(await context.cookies());peer=await peerContext.newPage();await peer.goto(origin);
+  const peerContext=await browser.newContext({viewport:{width:1480,height:950}});await peerContext.addCookies(await context.cookies());peer=await peerContext.newPage();await peer.goto(origin);await expect(peer.locator('.reader-container .markdown-body h1')).toBeVisible();await api(peer,'/api/session','PUT',{paths:[doc.path],active:doc.path});await peer.reload();await expect(peer.locator('.reader-container .markdown-body h1')).toHaveText('会话验证');
  });
  test.afterAll(async()=>{if(browser)await browser.close();if(service?.exitCode===null){const exited=new Promise(resolve=>service.once('exit',resolve));service.kill();await exited;}if(upstream)await new Promise(resolve=>{upstream.close(resolve);upstream.closeAllConnections();});if(directory)await rm(directory,{recursive:true,force:true});});
 
  test('restores legacy drafts and creates independent named sessions without mixing context',async()=>{
-  await openAI(page);const c=conversation(page);await expect(c.locator('.chat-turn')).toHaveCount(1);await expect(c.getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('未发送的旧版草稿');await expect(c.getByRole('combobox',{name:'对话模型'})).toHaveValue('other-model');
+  await openAI(page);const c=conversation(page);await expect(c.locator('.chat-turn')).toHaveCount(1);await expect(c.getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('未发送的旧版草稿');await expect(c.getByRole('button',{name:'回答模型',exact:true})).toContainText('other-model');
   await showHistory();await history().getByRole('button',{name:'重命名 历史基础问题',exact:true}).click();await history().getByRole('textbox',{name:'会话名称'}).fill('基础学习');await history().getByRole('button',{name:'保存会话名称',exact:true}).click();await expect(history().locator('.history-title')).toContainText('基础学习');await chooseHistory('基础学习');
   await newSession();await ask('新话题：只谈量化');expect(requests.at(-1).data.previousQuestions).toHaveLength(0);
   await showHistory();await chooseHistory('基础学习');await expect(c.locator('.chat-turn')).toHaveCount(1);await expect(c.getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('未发送的旧版草稿');await ask('围绕基础继续问');expect(requests.at(-1).prompt).toContain('历史基础问题');expect(requests.at(-1).prompt).not.toContain('新话题：只谈量化');
@@ -79,8 +80,8 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
  test('quotes whole notes and individual replies and detects edited citation sources',async()=>{
   await newSession();if(engine.includes('mobile'))await page.locator('.mobile-navigation').getByRole('button',{name:'阅读',exact:true}).click();
   await page.evaluate(async text=>{const el=document.querySelector('.reader-container .markdown-body p');el.scrollIntoView({block:'center'});await new Promise(resolve=>requestAnimationFrame(resolve));const range=document.createRange();range.selectNodeContents(el);window.getSelection().removeAllRanges();window.getSelection().addRange(range);},reference);
-  await page.locator('.selection-toolbar').getByRole('button',{name:'评论',exact:true}).click();await page.getByRole('textbox',{name:'评论内容',exact:true}).fill('旁注中需要解释的独特观点。');await page.getByRole('button',{name:'发布',exact:true}).click();await page.getByRole('button',{name:'引用旁注到 AI',exact:true}).click();await expect(conversation(page).locator('.chat-reference')).toContainText('独特观点');await ask('解释这条旁注');expect(requests.at(-1).data.commentCitation.text).toContain('独特观点');expect(requests.at(-1).data.selectedText).toBe(reference);
-  await page.getByRole('tab',{name:/^旁注/}).click();await page.getByRole('button',{name:'评论操作',exact:true}).first().click();await page.getByRole('menuitem',{name:'编辑',exact:true}).click();await page.getByRole('textbox',{name:'编辑评论',exact:true}).fill('修改后的新观点。');await page.locator('.inline-actions').getByRole('button',{name:'保存',exact:true}).click();await page.getByRole('tab',{name:'AI 对话',exact:true}).click();const count=requests.length;await ask('继续解释',false);await expect(conversation(page).getByRole('alert')).toContainText('旁注已更新');expect(requests.length).toBe(count);
+  await page.locator('.selection-toolbar').getByRole('button',{name:'评论',exact:true}).click();await page.getByRole('textbox',{name:'评论内容（支持 Markdown）',exact:true}).fill('旁注中需要解释的独特观点。');await page.getByRole('button',{name:'发布',exact:true}).click();await page.getByRole('button',{name:'引用旁注到 AI',exact:true}).click();await expect(conversation(page).locator('.chat-reference')).toContainText('独特观点');await ask('解释这条旁注');expect(requests.at(-1).data.commentCitation.text).toContain('独特观点');expect(requests.at(-1).data.selectedText).toBe(reference);
+  await page.getByRole('tab',{name:/^旁注/}).click();await page.getByRole('button',{name:'评论操作',exact:true}).first().click();await page.getByRole('menuitem',{name:'编辑',exact:true}).click();await page.getByRole('textbox',{name:'编辑评论（支持 Markdown）',exact:true}).fill('修改后的新观点。');await page.locator('.inline-actions').getByRole('button',{name:'保存',exact:true}).click();await page.getByRole('tab',{name:'AI 对话',exact:true}).click();const count=requests.length;await ask('继续解释',false);await expect(conversation(page).getByRole('alert')).toContainText('旁注已更新');expect(requests.length).toBe(count);
   await page.getByRole('tab',{name:/^旁注/}).click();await page.getByRole('button',{name:'评论操作',exact:true}).first().click();await page.getByRole('menuitem',{name:'引用到 AI',exact:true}).click();await expect(conversation(page).locator('.chat-reference')).toContainText('修改后的新观点');await ask('解释修改后的旁注');expect(requests.at(-1).data.commentCitation.messageId).toBeTruthy();expect(requests.at(-1).data.commentCitation.text).toBe('修改后的新观点。');
  });
  test('opens history from another document and stores expanded-window questions in the selected session',async()=>{
@@ -89,4 +90,34 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
   await newSession();await conversation(page).getByRole('textbox',{name:'AI 对话内容'}).fill('展开窗口的问题');await conversation(page).getByRole('button',{name:'展开提问窗口',exact:true}).click();const modal=page.locator('.ai-modal');await modal.getByRole('button',{name:'发送问题',exact:true}).click();await expect(modal.locator('.ai-answer-heading')).toContainText('回答完成');await modal.getByRole('button',{name:'关闭',exact:true}).click();if(engine.includes('mobile'))await openAI(page);await expect(conversation(page).locator('.chat-turn')).toHaveCount(1);await expect(conversation(page).locator('.chat-messages')).toContainText('展开窗口的问题');
   expect(errors).toEqual([]);
  });
+ test('shows complete pending history and immutable per-turn requests on desktop and mobile',async({},info)=>{
+  await openAI(page);await newSession();
+  for(let index=1;index<=6;index++) await ask(`上下文第${index}轮`);
+  expect(requests.at(-1).data.previousQuestions).toHaveLength(5);
+  expect(requests.at(-1).prompt).toContain('上下文第1轮');
+  const c=conversation(page),before=requests.length;
+  await c.getByRole('button',{name:'查看会话上下文',exact:true}).click();
+  const popup=page.getByRole('dialog',{name:'当前会话上下文',exact:true});
+  await expect(popup).toContainText('历史共 6 轮');
+  await popup.getByRole('button',{name:/对话历史/}).click();
+  await expect(popup.locator('pre')).toContainText('上下文第1轮');
+  expect(requests.length).toBe(before);
+  const box=await popup.boundingBox(),viewport=page.viewportSize();
+  expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(viewport.width+1);
+  expect(box.y).toBeGreaterThanOrEqual(0);expect(box.y+box.height).toBeLessThanOrEqual(viewport.height+1);
+  await page.screenshot({path:info.outputPath('conversation-context.png'),animations:'disabled'});
+  await page.keyboard.press('Escape');await expect(popup).toHaveCount(0);
+  await page.route('**/api/ai/context/turn?*',route=>route.fulfill({json:{configured:true,traces:[{trace:{id:'tr_ui_fixture',name:'agent',status:'ERROR'},entries:[
+   {id:'app',type:'LLM',name:'answer',status:'ERROR',latency_ms:20,input:'full original input',attributes:{'doraeval.call.request':{captureLevel:'application',prompt:'stored application context'}}},
+   {id:'provider',type:'TOOL',name:'provider HTTP',status:'ERROR',parent_observation_id:'app',latency_ms:10,attributes:{'doraeval.call.request':{captureLevel:'provider',payload:{model:'test-model',messages:[{role:'system',content:'IMMUTABLE SYSTEM RULES'}]}},'doraeval.error':{httpStatus:429,requestId:'req-fixture',stacktrace:'caller -> provider'}}}
+  ]}]}}));
+  await c.getByRole('button',{name:'查看此轮上下文',exact:true}).last().click();
+  const modal=page.getByRole('dialog',{name:'本轮调用上下文',exact:true});
+  await expect(modal).toContainText('IMMUTABLE SYSTEM RULES');await expect(modal).toContainText('req-fixture');
+  await modal.getByRole('checkbox',{name:'只看异常'}).check();
+  await page.screenshot({path:info.outputPath('turn-context-call-chain.png'),animations:'disabled'});
+  await modal.getByRole('button',{name:'关闭',exact:true}).click();await page.unroute('**/api/ai/context/turn?*');
+  expect(errors).toEqual([]);
+ });
+
 });

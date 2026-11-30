@@ -30,6 +30,7 @@ type File struct {
 }
 
 type Input struct {
+	MaxOutputTokens                              int
 	Prompt, Model, Instructions, ReasoningEffort string
 	Format                                       json.RawMessage
 	Files                                        []File
@@ -114,6 +115,18 @@ func readInput(w http.ResponseWriter, r *http.Request) (Input, error) {
 				return input, invalid("invalid_reasoning", "思考强度不能重复设置。")
 			}
 			target = &input.ReasoningEffort
+		case "max_output_tokens":
+			if len(value) > 0 && value[0] == '"' {
+				var text string
+				if json.Unmarshal(value, &text) != nil {
+					return input, invalid("invalid_limit", "输出预算无效。")
+				}
+				value = []byte(text)
+			}
+			if json.Unmarshal(value, &input.MaxOutputTokens) != nil || input.MaxOutputTokens < 1 || input.MaxOutputTokens > 1048576 {
+				return input, invalid("invalid_limit", "输出预算无效。")
+			}
+			continue
 		case "format":
 			input.Format = value
 			continue
@@ -124,16 +137,16 @@ func readInput(w http.ResponseWriter, r *http.Request) (Input, error) {
 			return input, invalid("invalid_fields", "问题、模型、规则和思考强度必须是文本。")
 		}
 	}
-	if len(input.Instructions) > 80000 {
-		return input, invalid("invalid_instructions", "instructions 必须是 80 KB 以内的文本。")
+	if len(input.Instructions) > maxBodyBytes {
+		return input, invalid("invalid_instructions", "规则内容超过请求大小限制。")
 	}
 	input.Prompt = strings.TrimSpace(input.Prompt)
 	if input.Prompt == "" && len(input.Files) == 0 {
 		return input, invalid("empty_input", "请输入问题或添加附件。")
 	}
 	if input.ReasoningEffort != "" {
-		allowed := map[string]bool{"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true}
-		if !allowed[input.ReasoningEffort] {
+		allowed := map[string]bool{"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+		if !allowed[input.ReasoningEffort] || input.ReasoningEffort == "max" && !strings.HasPrefix(input.Model, "deepseek-") {
 			return input, invalid("invalid_reasoning", "所选 OpenAI 思考强度不受支持。")
 		}
 	}
