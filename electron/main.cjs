@@ -27,7 +27,7 @@ function persistCloudLinks() {
 }
 const guidePath = path.join(app.getAppPath(), 'examples', '欢迎使用墨读.md');
 const send = command => win?.webContents.send('command', command);
-const filters = [{ name: 'Markdown 与文本', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt'] }];
+const filters = [{ name: 'Markdown、PDF 与文本', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt', 'pdf'] }];
 
 function trusted(event) {
   if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('无效的请求来源');
@@ -37,19 +37,20 @@ function trusted(event) {
 function handle(name, fn) { ipcMain.handle(name, async (event, ...args) => { trusted(event); return fn(...args); }); }
 function known(file) { if (typeof file !== 'string' || !opened.has(file)) throw new Error('请先打开文件'); return opened.get(file); }
 async function readDocument(input, touch = true) {
-  if (typeof input !== 'string' || !supported(input)) throw new Error('请选择 .md、.markdown、.mdown、.mkd 或 .txt 文件');
+  if (typeof input !== 'string' || !supported(input)) throw new Error('请选择 Markdown、PDF 或文本文件');
   const file = await fsp.realpath(input);
   const stat = await fsp.stat(file);
   if (!stat.isFile()) throw new Error('这个路径不是文件');
   if (stat.size > 20 * 1024 * 1024) throw new Error('暂时支持 20 MB 以内的文档');
   const buffer = await fsp.readFile(file);
+  const isPDF = /\.pdf$/i.test(file);
   let content;
-  try { content = new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+  try { content = isPDF ? '' : new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
   catch { throw new Error('文件不是 UTF-8 编码，请转换为 UTF-8 后打开'); }
   content = content.replace(/^\uFEFF/, '');
   const previous = opened.get(file);
   const token = previous?.token ?? crypto.randomUUID();
-  const record = { token, hash: hash(buffer), readonly: contained(path.join(app.getAppPath(), 'examples'), file), bom: buffer.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) };
+  const record = { token, hash: hash(buffer), readonly: isPDF || contained(path.join(app.getAppPath(), 'examples'), file), bom: buffer.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) };
   opened.set(file, record);
   assetRoots.set(token, path.dirname(file));
   if (!previous) fs.watchFile(file, { interval: 800, persistent: false }, (curr, prev) => {
@@ -57,7 +58,7 @@ async function readDocument(input, touch = true) {
   });
   const title = content.match(/^#\s+(.+)$/m)?.[1]?.replace(/[*_`]/g, '') ?? path.basename(file, path.extname(file));
   if (touch) { store.touch(file, title); app.addRecentDocument(file); }
-  return { path: file, name: path.basename(file), content, version: record.hash, modifiedAt: stat.mtimeMs, assetBase: `folio-asset://document/${token}/`, state: store.document(file), readonly: record.readonly };
+  return { path: file, name: path.basename(file), content, version: record.hash, modifiedAt: stat.mtimeMs, assetBase: `folio-asset://document/${token}/`, kind: isPDF ? 'pdf' : undefined, sourceData: isPDF ? buffer.toString('base64') : undefined, state: store.document(file), readonly: record.readonly };
 }
 async function readMany(paths) {
   const files = [], errors = [];
@@ -67,7 +68,7 @@ async function readMany(paths) {
   return { files, errors, recents: store.state.recents };
 }
 async function openDialog() {
-  const result = await dialog.showOpenDialog(win, { title: '打开 Markdown 文件', filters, properties: ['openFile', 'multiSelections'] });
+  const result = await dialog.showOpenDialog(win, { title: '打开 Markdown 或 PDF', filters, properties: ['openFile', 'multiSelections'] });
   return result.canceled ? { files: [], errors: [], recents: store.state.recents } : readMany(result.filePaths);
 }
 function escapeHTML(value) { return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
@@ -105,6 +106,7 @@ function registerIPC() {
   });
   handle('collect-assets', async file => {
     known(file);
+    if (/\.pdf$/i.test(file)) return [];
     const content = await fsp.readFile(file, 'utf8'), root = path.dirname(file);
     const sources = [...content.matchAll(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)|<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(match => match[1] || match[2]);
     const assets = [], seen = new Set(); let total = 0;
@@ -119,6 +121,15 @@ function registerIPC() {
       assets.push({ path: relative, data: data.toString('base64') });
     }
     return assets;
+  });
+  handle('list-documents', async () => {
+    const result = [];
+    for (const item of Object.values(store.state.catalog)) {
+      try { const stat = await fsp.stat(item.path); if (!stat.isFile()) continue;
+        result.push({...item,kind:/\.pdf$/i.test(item.name)?'pdf':undefined,version:opened.get(item.path)?.hash||'',modifiedAt:stat.mtimeMs,readonly:/\.pdf$/i.test(item.name),scroll:store.document(item.path).scroll,commentsCount:store.document(item.path).comments.length});
+      } catch { /* Missing local files remain in the catalog for reconnection. */ }
+    }
+    return result;
   });
   handle('bootstrap', () => ({ prefs: store.state.prefs, recents: store.state.recents, session: store.state.session, warning: store.warning, welcomePath: guidePath, dark: nativeTheme.shouldUseDarkColors }));
   handle('open', openDialog);
@@ -194,6 +205,8 @@ function registerIPC() {
     }
     if (payload.format === 'annotations') {
       await fsp.writeFile(output, JSON.stringify({ format: 'folio-annotations', version: 1, document: path.basename(name), documentHash: record.hash, exportedAt: new Date().toISOString(), state: cloudDocument ? validateDocument(payload.state) : store.document(payload.path) }, null, 2));
+    } else if (!cloudDocument && /\.pdf$/i.test(payload.path) && payload.format === 'pdf') {
+      if (path.resolve(output) !== path.resolve(payload.path)) await fsp.copyFile(payload.path, output);
     } else {
       if (typeof payload.html !== 'string' || typeof payload.css !== 'string' || payload.html.length > 40 * 1024 * 1024) throw new Error('导出内容无效');
       const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:;"><title>${escapeHTML(title)}</title><style>${payload.css.replace(/<\/style/gi, '<\\/style')}</style><body><article class="markdown-body">${payload.html}</article></body></html>`;

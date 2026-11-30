@@ -26,7 +26,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
   let directory, service, upstream, browser, context, page, peer, docPath;
   const prompts = [], errors = []; let canceled = 0;
   const chat = target => target.locator('.chat-document-session:not([hidden]) .ai-chat');
-  const openAI = target => target.getByRole('button', { name: 'AI 对话', exact: true }).click();
+  const openAI = async target => { await expect(target.locator('.reader-container .markdown-body h1')).toBeVisible(); await expect(async()=>{if(!await chat(target).isVisible())await target.getByRole('button',{name:'AI 对话',exact:true}).click();await expect(chat(target)).toBeVisible({timeout:1000});}).toPass({timeout:10000}); };
   async function reloadPage() { await expect(page.locator('.statusbar')).toContainText('云端已保存'); await page.waitForLoadState('networkidle'); await page.reload(); }
   async function select(text) {
    if (engine.includes('mobile')) await page.locator('.mobile-navigation').getByRole('button', { name: '阅读', exact: true }).click();
@@ -47,14 +47,15 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
     if (req.url === '/api/models') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ default_model: 'test-model', models: ['test-model', 'other-model'], model_details: {'test-model':{label:'Fixture model',context_label:'1M',context_window:1048576,reasoning_effort:['low','high']}} })); return; }
     let body = ''; for await (const chunk of req) body += chunk;
     const input = JSON.parse(body); prompts.push(input); res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if(input.format?.name==='agent_route'){res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify({action:'answer'})})+'\n\nevent: done\ndata: {}\n\n');return;}
     if (input.format) {
      const data = JSON.parse(input.prompt.slice(input.prompt.indexOf('\n') + 1));
-     const plan = { action: data.mode === 'auto' ? 'new' : data.mode, targetId: data.mode === 'auto' ? 'h1' : data.targetId, title: '新的知识点？', markdown: '补充后的说明。', summary: '与基础章节主题一致。' };
+     const plan = { action: data.mode === 'auto' ? 'new' : data.mode, targetId: data.mode === 'auto' ? 'h1' : data.targetId, title: data.mode==='existing' ? '' : '新的知识点？', markdown: '补充后的说明。', summary: '与基础章节主题一致。' };
      res.end('event: delta\ndata: '+JSON.stringify({ text: JSON.stringify(plan) })+'\n\nevent: done\ndata: {}\n\n'); return;
     }
     const question = input.prompt.slice(input.prompt.lastIndexOf('用户本次提问：\n') + '用户本次提问：\n'.length);
     if (question === '保持生成') {
-     res.write('event: delta\ndata: {"text":"尚未完成的回答。"}\n\n');
+     res.flushHeaders();res.write('event: delta\ndata: {"text":"尚未完成的回答。"}\n\n');res.write(': '+ ' '.repeat(4096)+'\n\n');
      const timer = setTimeout(() => res.end('event: done\ndata: {}\n\n'), 30000); res.on('close', () => { canceled++; clearTimeout(timer); }); return;
     }
     res.end('event: reasoning\ndata: {"text":"已核对相关上下文。"}\n\nevent: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {"usage":{"input_tokens":4096,"cached_tokens":3072,"output_tokens":128}}\n\n');
@@ -92,12 +93,12 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
 
   test('uses multiple selections within one conversation and synchronizes turns across clients and reloads', async ({}, info) => {
    await select(quoteA); await expect(page.getByRole('tab', { name: 'AI 对话', exact: true })).toHaveAttribute('aria-selected','true');
-   await chat(page).locator('.chat-skills summary').click(); await chat(page).getByRole('checkbox', { name: '写作规则' }).check(); await chat(page).getByRole('combobox', { name: '对话模型', exact: true }).selectOption('other-model');
+   await chat(page).getByRole('button',{name:'选择 Skill',exact:true}).click();const skill=page.getByRole('menuitemcheckbox',{name:'写作规则',exact:true});if(await skill.getAttribute('aria-checked')!=='true')await skill.click();await page.keyboard.press('Escape');await chat(page).getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:'other-model',exact:true}).click();
    await ask('解释第一段'); await expect(chat(page).locator('.cache-usage').last()).toHaveText('缓存 75.0%'); expect(prompts.at(-1).instructions).toContain('CHAT_SKILL_MARKER'); expect(prompts.at(-1).prompt).not.toContain('documentContent'); expect(prompts.at(-1).prompt).not.toContain('仅全文模式发送的背景事实');
    await select(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(1); await ask('结合上一轮比较');
    expect(prompts.at(-1).prompt).toContain(quoteA); expect(prompts.at(-1).prompt).toContain(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(2);
    await openAI(peer); await expect(chat(peer).locator('.chat-turn')).toHaveCount(2);
-   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-turn')).toHaveCount(2); await expect(chat(page).locator('.cache-usage').first()).toHaveText('缓存 75.0%'); await expect(chat(page).getByRole('combobox', { name: '对话模型', exact: true })).toHaveValue('other-model');
+   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-turn')).toHaveCount(2); await expect(chat(page).locator('.cache-usage').first()).toHaveText('缓存 75.0%'); await expect(chat(page).getByRole('button',{name:'回答模型',exact:true})).toContainText('other-model');
    await page.screenshot({ path: info.outputPath('sidebar-conversation.png'), animations: 'disabled' });
    await api(page, '/api/documents/import', 'POST', { name: '另一份资料.md', content: '# 另一份资料\n\n另一份文档自己的正文。' });
    if (engine.includes('mobile')) { await page.locator('.mobile-navigation').getByRole('button', { name: '阅读', exact: true }).click(); await page.locator('.mobile-navigation').getByRole('button', { name: '书库', exact: true }).click(); }
@@ -148,13 +149,17 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
 
   test('preserves model metadata, reasoning effort and saved reasoning across reloads', async () => {
    await reloadPage(); await openAI(page);
-   await chat(page).getByRole('combobox',{name:'对话模型'}).selectOption('test-model');
-   await expect(chat(page).getByRole('combobox',{name:'对话模型'})).toContainText('Fixture model · 1M');
+   await chat(page).getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:/Fixture model/}).click();
+   await expect(chat(page).getByRole('button',{name:'回答模型',exact:true})).toContainText('Fixture model');await chat(page).getByRole('button',{name:'回答模型',exact:true}).click();await expect(page.getByRole('option',{name:/Fixture model/})).toContainText('1M');await page.keyboard.press('Escape');
    await chat(page).getByRole('combobox',{name:'对话参考范围'}).selectOption('document');
-   await chat(page).getByRole('combobox',{name:'对话思考强度'}).selectOption('high'); await ask('验证模型兼容');
-   expect(prompts.at(-1).reasoning_effort).toBe('high'); await expect(chat(page).locator('.chat-reasoning').last()).toContainText('已核对相关上下文');
-   await reloadPage(); await openAI(page); await expect(chat(page).locator('.chat-reasoning').last()).toContainText('已核对相关上下文');
-   await expect(chat(page).getByRole('combobox',{name:'对话思考强度'})).toHaveValue('high');
+   await chat(page).getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('button',{name:'选择 Fixture model 的推理强度',exact:true}).click();await page.getByRole('menuitemradio',{name:'High',exact:true}).click(); await ask('验证模型兼容');
+   expect(prompts.at(-1).reasoning_effort).toBe('high'); await expect(chat(page).locator('.thinking-panel').last()).toContainText('已核对相关上下文');
+   await reloadPage(); await openAI(page); await expect(chat(page).locator('.thinking-panel').last()).toContainText('已核对相关上下文');
+   await expect(chat(page).getByRole('button',{name:'回答模型',exact:true})).toContainText('High');
+   await chat(page).getByRole('button',{name:'展开提问窗口',exact:true}).click();
+   const expanded=page.locator('.ai-modal');
+   await expect(expanded.getByRole('button',{name:'回答模型',exact:true})).toContainText('High');
+   await expanded.getByRole('button',{name:'关闭',exact:true}).click();
   });
  });
 }

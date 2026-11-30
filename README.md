@@ -1,12 +1,11 @@
 # DoraRead
 
-Markdown 阅读与批注工具，提供 macOS App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，两端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
+Markdown 与 PDF 阅读、批注和 AI 对话工具，提供 macOS App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，两端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
 
 ## 开始阅读
 
 - Web：访问部署时配置的 `FOLIO_ORIGIN`。
 - Mac App：`release/mac-arm64/墨读 Folio.app`，适用于 Apple 芯片 Mac。
-- 安装镜像：`release/Folio-2.0.0-arm64.dmg`。
 - 当前部署的登录信息位于本机 `private/登录信息.txt`。凭据不会打进安装包或 Web 静态文件。
 
 ![Markdown 阅读与选区批注演示](docs/screenshots/folio-light.png)
@@ -17,9 +16,18 @@ App 从不入库的本机配置读取 HTTPS 服务地址。迁移后的本机已
 
 DoraRead 通过 Model Context Protocol 暴露资料库，供 Claude、Codex 等 MCP 客户端拉取文档。端点位于 `FOLIO_ORIGIN` 下的 `/mcp`（Streamable HTTP，JSON-RPC）。
 
-- 工具：`list_documents` 列出全部文档，`get_document` 按 id 拉取 Markdown 正文，`search_documents` 在名称、标题与正文中搜索。
+- 工具：`list_documents` 列出全部文档，`get_document` 按 id 拉取 Markdown 或 PDF 解析正文，`search_documents` 在名称、标题与正文中搜索。
+- 会话：`list_ai_conversations` 查找会话，`get_ai_conversation` 获取指定会话的全部原始问答、思考、引用和附件资源，不受界面 100 轮分页及模型摘要影响；`get_ai_turn_context` 通过 DoraEval SDK 查询一轮实际请求及错误链路。附件原件可通过 `resources/read` 读取。
 - 鉴权：登录后访问 `GET /api/mcp/token` 获取长期 Bearer Token，也可直接使用浏览器会话 Cookie。
 - 在客户端中配置为远程 HTTP 服务器，URL 填 `https://你的域名/mcp`，请求头带 `Authorization: Bearer <token>`。
+
+## PDF 阅读与书库
+
+点击左侧「我的书库」，在内容区查看全部文档，包括已移出最近阅读的文件。支持按名称或标题搜索、按 Markdown / PDF 筛选，以及按最近阅读、修改时间或名称排序。
+
+打开 PDF 后，原件和解析文字一并保存在 CVM 数据库中。支持翻页、缩放、适宽、适页、旋转、PDF 目录、页码恢复、文字搜索、选区评论、高亮、书签和 AI 提问；没有文字层的页面可添加页注和页书签。下载或导出 PDF 时保留原始文件。
+
+「可编辑解析稿」将提取文字转换为关联的 Markdown 文档，用于源文编辑、AI 新增问题和补充已有问题。解析稿可返回原件，修改不会重排或覆盖 PDF。文字提取按 PDF 的文字层顺序处理，复杂表格、多栏和公式不保证还原为原版 Markdown 结构。扫描件可阅读，但搜索、划词和解析稿需要先通过 OCR 获取文字；当前不内置 OCR。受密码保护的文件仅在当前读取时使用输入的密码。
 
 ## 手机阅读
 
@@ -52,11 +60,19 @@ DoraRead 通过 Model Context Protocol 暴露资料库，供 Claude、Codex 等 
 
 ### 多模态与旁注引用
 
-点击「添加附件」、向输入框粘贴图片，或将文件拖入 AI 侧栏，可上传 PNG、JPEG、WebP、PDF，以及 MP3、WAV、M4A、OGG、FLAC、WebM 音频。每轮最多 8 个附件，合计不超过 18 MiB。图片和 PDF 交给模型读取；音频先转写为文字再参与问答。追问时可重用当前会话近期的附件，当前附件优先，仍受数量和总大小限制。
+点击「添加附件」、向输入框粘贴图片，或将文件拖入 AI 侧栏，可上传 PNG、JPEG、WebP、PDF，以及 MP3、WAV、M4A、OGG、FLAC、WebM 音频。每轮最多 8 个附件，合计不超过 18 MiB。图片和 PDF 交给模型读取；音频先转写为文字再参与问答。附件只在上传后的当轮请求中发送。后续追问保留历史文字问答和附件名称说明，不自动重发附件，也不计入后续请求的媒体预算；需要再次分析时，请重新添加附件。
 
 附件存入 CVM 数据库，并随问答保存到对应会话；历史问答中的附件可下载。切换到其他会话时不会自动携带原附件。上传后移除附件表示将它移出当前输入，不会删除历史记录引用的文件。数据库备份包含会话元信息和附件原文件。
 
 旁注卡片上的「引用 AI」可以引用整条讨论，消息菜单中的「引用到 AI」可以引用单条评论或回复。输入区显示引用作者和内容，发送时同时附带原文引文。旁注在引用后被编辑或删除时，会提示重新引用；已保存的历史问答仍保留当时的引用快照。
+
+### 配置 AI MCP
+
+在「阅读设置 → AI MCP」或对话输入区的「MCP → 管理 MCP」中添加远程 Streamable HTTP / SSE 服务，也可导入含 `mcpServers` 的 JSON 配置。stdio 配置需要先部署为远程端点。配置保存在 CVM，授权头加密保存，列表不返回授权值。
+
+每轮最多选择 8 个服务。发送时通过 MCP SDK 发现工具，模型按需生成结构化工具计划，应用执行工具后将结果交给回答或文档修改流程。界面显示连接和工具进度；调用可随回答一起停止。最多执行 8 次工具调用，重复调用会终止，完整链路和错误通过 DoraEval SDK 上报。工具资料会重新纳入上下文预算，文档修改仍需预览并确认。
+
+「添加 Context7」使用官方端点 `https://mcp.context7.com/mcp` 并测试工具发现。如服务要求 API Key，可在授权头中填写自己的凭据。
 
 ### 配置 AI Skill
 
@@ -70,7 +86,7 @@ OpenAI 由 `integrations/openai-cvm-service/` 中的 CVM 服务调用 Responses 
 
 ## 功能
 
-- 文件：打开和导入 Markdown、多文件标签页、最近阅读、置顶，以及桌面端的拖放和 Finder 定位。
+- 文件：打开和导入 Markdown 与 PDF、全部文档书库、多文件标签页、最近阅读、置顶，以及桌面端的拖放和 Finder 定位。
 - 阅读：标题目录、正文搜索、匹配项跳转、书签、阅读进度恢复和专注模式。
 - 排版：浅色、深色、暖纸与跟随系统，支持字体、字号、行距和正文宽度设置。
 - Markdown：CommonMark、表格、任务列表、删除线、自动链接、脚注、代码高亮、代码复制、KaTeX 公式和 Mermaid 图。
@@ -95,7 +111,7 @@ App 和 Web 打开文件后从 CVM 拉取正文及批注。源文需要点击「
 
 ## 图片与文件限制
 
-- 支持 UTF-8 文件，扩展名为 `.md`、`.markdown`、`.mdown`、`.mkd` 和 `.txt`；单份正文上限为 20 MB。
+- 支持 PDF 原件（20 MB / 2000 页以内），文字提取上限为 8 MB。Markdown 和文本使用 UTF-8，扩展名为 `.md`、`.markdown`、`.mdown`、`.mkd` 和 `.txt`；单份正文上限为 20 MB。
 - 桌面端导入时收集文档目录及其子目录中的引用图片。Web 导入时，需要同时选择 Markdown 和引用图片。每份文档最多导入 100 张、合计 20 MB 的图片。
 - 支持 PNG、JPEG、GIF、WebP、AVIF、SVG、BMP 和 ICO；禁止上级目录及越界符号链接。
 - 云端保留导入时上传的图片。后续新增或替换本地图片不会单独自动上传。
@@ -105,7 +121,7 @@ App 和 Web 打开文件后从 CVM 拉取正文及批注。源文需要点击「
 
 ## 本地开发与验证
 
-需要 Node.js 22.12 或更新版本，以及 Go 1.26 或更新版本。安装依赖并启动本地桌面开发模式：
+需要 Node.js 22.13 或更新版本，以及 Go 1.26 或更新版本。安装依赖并启动本地桌面开发模式：
 
 ```bash
 npm ci

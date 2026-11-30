@@ -8,6 +8,8 @@ import { renderMarkdown } from '../lib/markdown';
 import { chatFileAccept } from '../cloud/chat-media';
 import { folio } from '../platform';
 import { IconButton, Modal, StyledSelect } from './UI';
+import { MCPPicker } from './MCP';
+import { mcpServers, type MCPServer, type MCPActivity } from '../cloud/mcp';
 import ContextUsage from './ContextUsage';
 import TurnContext from './TurnContext';
 import { contextRequest, contextUsage } from '../cloud/context';
@@ -23,7 +25,7 @@ import { acknowledgeChatTurn, pendingChatTurns, saveChatTurn } from '../cloud/ch
 import { loadAppliedEdits, type AppliedDocumentEdit } from '../cloud/edit-storage';
 
 interface Props {
-  document: ReaderDocument; active: boolean; dirty: boolean; skillsRevision: number;
+  document: ReaderDocument; active: boolean; dirty: boolean; skillsRevision: number; mcpRevision: number; onManageMCP: () => void;
   reference?: AIReference;
   sessionRequest?: { id: string; nonce: number };
   onSelectSession: (session: ChatSession) => Promise<void>;
@@ -35,9 +37,10 @@ interface Props {
   onLocate: (anchor: Anchor) => void;
   onCurrentAnchor: () => Anchor | null;
 }
-interface LocalDraft { truncateHistory?: boolean; question: string; anchor?: Anchor; anchorVersion?: string; scope: AIScope; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation; edits?: Record<string, AgentEditState> }
+interface LocalDraft { mcpIds?: string[]; truncateHistory?: boolean; question: string; anchor?: Anchor; anchorVersion?: string; scope: AIScope; model: string; reasoningEffort: string; skillIds?: string[]; pending: ChatTurn[]; attachments?: ChatAttachment[]; commentCitation?: CommentCitation; edits?: Record<string, AgentEditState> }
 
 interface QueuedAsk {
+  mcpIds: string[];
   truncateHistory: boolean;
   question: string;
   attachments: ChatAttachment[];
@@ -64,7 +67,7 @@ function restoredEditStates(value: unknown): Record<string, AgentEditState> {
 function restore(path: string, session: ChatSession): LocalDraft {
   let settings: Partial<LocalDraft> = {};
   try { settings = JSON.parse(localStorage.getItem('folio-chat-settings:' + path) || '{}'); } catch { /* Use server defaults for a new topic. */ }
-  const empty: LocalDraft = { question: '', scope: 'document', model: settings.model || '', reasoningEffort: settings.reasoningEffort || '', skillIds: settings.skillIds, pending: [], edits: {} };
+  const empty: LocalDraft = { question: '', scope: 'document', model: settings.model || '', reasoningEffort: settings.reasoningEffort || '', skillIds: settings.skillIds, mcpIds: settings.mcpIds, pending: [], edits: {} };
   try {
     const own = localStorage.getItem(cacheKey(path, session.id));
     const legacy = session.isDefault && !localStorage.getItem('folio-chat-migrated:' + path) ? localStorage.getItem('folio-chat:' + path) : null;
@@ -79,7 +82,7 @@ interface ConversationProps extends Props {
  onSessionUpdate: (session: ChatSession) => void; onRetain: (id: string, keep: boolean) => void;
 }
 
-export function conversationHistory(turns: ChatTurn[]): AITurn[] { return turns.filter(turn => turn.question && turn.status !== 'generating').map(turn => ({ question: (turn.context.scope === 'selection' ? '引用文字：' + turn.context.anchor.quote + '\n\n' : '') + (turn.context.commentCitation ? '引用旁注（节选）：' + turn.context.commentCitation.text.slice(0, 4000) + '\n\n' : '') + turn.question, answer: turn.answer + (turn.status === 'done' ? '' : '\n（上一轮回答尚未完成）'), attachmentIds: turn.attachments?.map(file => file.id) })); }
+export function conversationHistory(turns: ChatTurn[]): AITurn[] { return turns.filter(turn => turn.question && turn.status !== 'generating').map(turn => ({ question: (turn.context.scope === 'selection' ? '引用文字：' + turn.context.anchor.quote + '\n\n' : '') + (turn.context.commentCitation ? '引用旁注（节选）：' + turn.context.commentCitation.text.slice(0, 4000) + '\n\n' : '') + turn.question, answer: turn.answer + (turn.status === 'done' ? '' : '\n（上一轮回答尚未完成）') })); }
 const ordered = (turns: ChatTurn[]) => [...turns].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 function restoreAppliedEdits(states: Record<string, AgentEditState>, applied: Record<string, AppliedDocumentEdit>) {
   let next = states;
@@ -109,6 +112,9 @@ function ChatConversation(props: ConversationProps) {
   const [scope, setScope] = useState<AIScope>(initial.scope);
   const [model, setModel] = useState(initial.model);
   const [reasoningEffort, setReasoningEffort] = useState(initial.reasoningEffort);
+  const [mcpIds, setMCPIds] = useState<string[] | undefined>(initial.mcpIds);
+  const [mcpList, setMCPList] = useState<MCPServer[]>([]);
+  const [mcpActivities, setMCPActivities] = useState<Record<string, MCPActivity[]>>({});
   const [skillIds, setSkillIds] = useState<string[] | undefined>(initial.skillIds);
   const [attachments,setAttachments] = useState<ChatAttachment[]>(initial.attachments || []);
   const [citation,setCitation] = useState<CommentCitation | undefined>(initial.commentCitation);
@@ -151,8 +157,8 @@ function ChatConversation(props: ConversationProps) {
   const context = (): AIContext => ({ path: doc.path, version: scope === 'selection' ? anchorVersion : doc.version, documentVersion: doc.version, title: doc.name, scope, sessionId: props.session.id, isDefaultSession: props.session.isDefault, commentCitation: scope === 'none' ? undefined : citation, anchor: scope === 'none' ? { quote: '', start: 0, prefix: '', suffix: '' } : (citation && anchor) || (scope === 'selection' && anchor) || props.onCurrentAnchor() || { quote: doc.name, start: 0, prefix: '', suffix: '' } });
 
   useEffect(() => {
-    if (reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
-  }, [model, reasoningKey, reasoningEffort]);
+    if (catalog?.models.includes(model) && reasoningEffort && !reasoningOptions.includes(reasoningEffort)) setReasoningEffort('');
+  }, [catalog, model, reasoningKey, reasoningEffort]);
   useEffect(() => {
     const pending = props.pendingEdit;
     if (!pending) {
@@ -219,6 +225,12 @@ function ChatConversation(props: ConversationProps) {
   }, [props.active, props.skillsRevision]);
   useEffect(() => {
     if (!props.active) return;
+    let active = true;
+    void mcpServers().then(value => { if (!active) return; setMCPList(value.servers); setMCPIds(current => current === undefined ? value.servers.filter(item => item.enabled && item.default).slice(0, 8).map(item => item.id) : current.filter(id => value.servers.some(item => item.id === id && item.enabled))); }).catch(error => {if(active)setError(error.message);});
+    return () => {active = false;};
+  }, [props.active, props.mcpRevision]);
+  useEffect(() => {
+    if (!props.active) return;
     void loadHistory();
     const refresh = () => { if (globalThis.document.visibilityState !== 'hidden') void loadHistory(); };
     const timer = setInterval(refresh, 5000);
@@ -231,9 +243,9 @@ function ChatConversation(props: ConversationProps) {
   }, [props.reference?.nonce]);
   useEffect(()=>{if(props.active&&props.reference&&loaded&&!loading)requestAnimationFrame(()=>inputRef.current?.focus({preventScroll:true}));},[props.reference?.nonce,loaded,loading]);
   useEffect(() => {
-    try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, pending, attachments, commentCitation: citation, edits: cachedEditStates(editStates) })); if(props.session.isDefault) localStorage.setItem('folio-chat-migrated:'+doc.path,'1'); localStorage.setItem('folio-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds})); setStorageError(false); }
+    try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, mcpIds, pending, attachments, commentCitation: citation, edits: cachedEditStates(editStates) })); if(props.session.isDefault) localStorage.setItem('folio-chat-migrated:'+doc.path,'1'); localStorage.setItem('folio-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds,mcpIds})); setStorageError(false); }
     catch { setStorageError(true); }
-  }, [question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, turns, editStates, doc.path, attachments, citation, props.session.id]);
+  }, [question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, mcpIds, turns, editStates, doc.path, attachments, citation, props.session.id]);
   useEffect(()=>{props.onRetain(props.session.id,generating||!!routingTurn||uploading||pending.length>0);},[generating,routingTurn,uploading,pending.length,props.session.id,props.onRetain]);
   useEffect(()=>{const receive=(event:Event)=>{const turn=(event as CustomEvent<ChatTurn>).detail;if(turn.context.path!==doc.path||turn.sessionId!==props.session.id)return;setTurns(current=>ordered([...new Map([...current,turn].map(item=>[item.id,item])).values()]));if(turn.synced)void request<ChatSession>('/api/ai/sessions/'+props.session.id).then(props.onSessionUpdate).catch(()=>{});};window.addEventListener('folio-chat-turn-saved',receive);window.addEventListener('folio-chat-turn-pending',receive);return()=>{window.removeEventListener('folio-chat-turn-saved',receive);window.removeEventListener('folio-chat-turn-pending',receive);};},[doc.path,props.session.id]);
   useEffect(() => {
@@ -261,7 +273,7 @@ function ChatConversation(props: ConversationProps) {
     const instruction = question.trim() || '请分析附件：'+attachments.map(file=>file.name).join('、');
     const activeEdit = props.pendingEdit && props.pendingEdit.path === doc.path ? props.pendingEdit : undefined;
     const payload: QueuedAsk = {
-      truncateHistory,
+      truncateHistory, mcpIds: mcpIds || [],
       question: instruction,
       attachments,
       context: selected,
@@ -291,7 +303,7 @@ function ChatConversation(props: ConversationProps) {
     const feedback = edit ? [...edit.feedback, instruction] : [];
     const active = new AbortController(); controller.current = active;
     let editing = false;
-    let turn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments: files, sessionId: props.session.id, answer: '', reasoning: '', model: turnModel, skillIds: turnSkills, status: 'generating', createdAt: Date.now(), synced: false };
+    let turn: ChatTurn = { id: crypto.randomUUID(), context: selected, question: instruction, attachments: files, sessionId: props.session.id, answer: '', reasoning: '', model: turnModel, skillIds: turnSkills, mcpIds: payload.mcpIds, status: 'generating', createdAt: Date.now(), synced: false };
     const turnId = turn.id;
     setRoutingTurn(turnId); setError(''); setActionError('');
     stickToBottom.current = true;
@@ -304,7 +316,7 @@ function ChatConversation(props: ConversationProps) {
         reasoningEffort: turnEffort,
         history,
         editorDirty: latest.dirty,
-        turnId, truncateHistory: payload.truncateHistory,
+        turnId, mcpIds: payload.mcpIds, truncateHistory: payload.truncateHistory,
         pendingTurns: [...new Map([...turnsRef.current.filter(turn => !turn.synced && turn.status !== 'generating'), ...pendingChatTurns(doc.path, props.session.id)].map(turn => [turn.id, turn])).values()],
         skillIds: turn.skillIds,
         attachmentIds: files.map(file => file.id),
@@ -317,6 +329,7 @@ function ChatConversation(props: ConversationProps) {
           },
         } : {}),
       }, active.signal, event => {
+        if (event.type === 'tool') {if(alive.current)setMCPActivities(current => ({...current,[turnId]:[...(current[turnId]||[]).filter(item=>item.id!==event.activity.id),event.activity]}));return;}
         if (event.type === 'trace') { turn = { ...turn, traceId: event.traceId }; return; }
         if (event.type === 'context') { turn = { ...turn, contextUsage: contextUsage(event.plan) }; return; }
         if (event.type === 'route') {
@@ -334,7 +347,7 @@ function ChatConversation(props: ConversationProps) {
           return;
         }
         if (event.type === 'reasoning') {
-          const currentTurn = { ...turn, reasoning: ((turn.reasoning || '') + event.text).slice(-40000) };
+          const currentTurn = { ...turn, reasoning: ((turn.reasoning || '') + event.text) };
           turn = currentTurn;
           if (alive.current) setTurns(current => current.map(item => item.id === currentTurn.id ? currentTurn : item));
           return;
@@ -375,7 +388,7 @@ function ChatConversation(props: ConversationProps) {
         });
       }
     } finally {
-      if (alive.current) setRoutingTurn('');
+      if (alive.current) { setRoutingTurn(''); setMCPActivities(current=>({...current,[turnId]:(current[turnId]||[]).map(item=>['connecting','running'].includes(item.status)?{...item,status:'error',text:active.signal.aborted?'调用已停止':'调用未完成'}:item)})); }
       if (controller.current === active) controller.current = null;
       const completed = turn;
       if (alive.current) { setTurns(current => current.map(item => item.id === completed.id ? completed : item)); void syncTurn(completed); } else { void saveChatTurn(completed).catch(()=>{}); }
@@ -391,16 +404,16 @@ function ChatConversation(props: ConversationProps) {
   }
 
   const lastMeasured = [...turns].reverse().find(turn => turn.model === model && turn.status === 'done' && (turn.usage?.inputTokens || 0) > 0);
-  const previewInput = contextRequest({ context: context(), question: question.trim() || (attachments.length ? '请分析附件：' + attachments.map(file => file.name).join('、') : ''), model, reasoningEffort, history: [], skillIds: skillIds || [], attachmentIds: attachments.map(file => file.id), pendingTurns: pending.filter(turn => turn.status !== 'generating'), truncateHistory });
+  const previewInput = contextRequest({ context: context(), question: question.trim() || (attachments.length ? '请分析附件：' + attachments.map(file => file.name).join('、') : ''), model, reasoningEffort, history: [], skillIds: skillIds || [], mcpIds: mcpIds || [], attachmentIds: attachments.map(file => file.id), pendingTurns: pending.filter(turn => turn.status !== 'generating'), truncateHistory });
   return <section className="ai-chat" aria-label={`与 ${doc.name} 对话`}>
     <div className="chat-document"><span title={doc.name}>{doc.name}</span></div>
-    <div className="chat-session-heading"><span title={props.session.title}>{props.session.title}{props.session.archived && <small>已归档</small>}</span><IconButton label="新建会话" disabled={props.creating} onClick={props.onNew}><Plus size={15}/></IconButton><IconButton label="会话历史" onClick={props.onHistory}><History size={15}/></IconButton><IconButton label="展开提问窗口" onClick={() => props.onExpand({ ...context(), initialQuestion: question, initialModel: model, initialReasoningEffort: reasoningEffort, initialSkillIds: skillIds, initialAttachments: attachments, initialHistory: [] })} disabled={busy || loading || !loaded}><Expand size={14}/></IconButton></div>
+    <div className="chat-session-heading"><span title={props.session.title}>{props.session.title}{props.session.archived && <small>已归档</small>}</span><IconButton label="新建会话" disabled={props.creating} onClick={props.onNew}><Plus size={15}/></IconButton><IconButton label="会话历史" onClick={props.onHistory}><History size={15}/></IconButton><IconButton label="展开提问窗口" onClick={() => props.onExpand({ ...context(), initialQuestion: question, initialModel: model, initialReasoningEffort: reasoningEffort, initialSkillIds: skillIds, initialMCPIds: mcpIds, initialAttachments: attachments, initialHistory: [] })} disabled={busy || loading || !loaded}><Expand size={14}/></IconButton></div>
     <div className="chat-messages" ref={scrollRef} onScroll={event => { const el = event.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
       {hasMore && <button className="chat-load-more" onClick={() => { stickToBottom.current = false; const first = turns.find(turn => turn.synced); if (first) void loadHistory(first.id); }}>加载更早的对话</button>}
       {!turns.length && <div className="chat-empty"><Sparkles size={26}/><h3>边读边问</h3><p>选中正文后点击「提问」，引用这段文字继续聊；也可以直接结合全文提问。</p></div>}
       {turns.map(turn => { const edit = editStates[turn.id]; return <section className="chat-turn" data-chat-turn={turn.id} key={turn.id}>
         <div className="chat-question">{turn.context.commentCitation ? <button className="chat-turn-quote" onClick={()=>props.onLocateComment(turn.context.commentCitation!)} title="定位引用旁注"><Quote size={12}/><span>旁注 · {turn.context.commentCitation.author}：{turn.context.commentCitation.text}</span></button> : turn.context.scope === 'selection' && <button className="chat-turn-quote" onClick={() => props.onLocate(turn.context.anchor)} title="定位到引用文字"><Quote size={12}/><span>{turn.context.anchor.quote}</span></button>}<p>{turn.question}</p>{!!turn.attachments?.length&&<ChatMedia files={turn.attachments} onError={setActionError}/>}</div>
-        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>DoraRead AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelLabel(turn.model)}>{modelLabel(turn.model)}</small></div></div><ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
+        <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>DoraRead AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelLabel(turn.model)}>{modelLabel(turn.model)}</small></div></div>{!!mcpActivities[turn.id]?.length && <div className="chat-mcp-activity" aria-label="MCP 工具调用">{mcpActivities[turn.id].map(item => <div className={item.status === 'error' ? 'is-error' : ''} key={item.id}>{['running','connecting'].includes(item.status) ? <Loader2 size={11} className="spin"/> : <Check size={11}/>}<span>{item.server}{item.tool ? ' / '+item.tool : ''} · {item.text}</span></div>)}</div>}<ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
           {edit ? <AgentEditTurn state={edit} active={props.pendingEdit?.turnId === turn.id} onApply={async () => { await props.onApplyEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'applied' } })); }} onDiscard={() => { props.onDiscardEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'discarded' } })); }}/> : <>
             <Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>{routingTurn === turn.id ? '正在准备上下文…' : '正在回答当前问题…'}</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
             {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
@@ -423,7 +436,7 @@ function ChatConversation(props: ConversationProps) {
           <button type="button" className="chat-attach-button chat-attach-icon" aria-label="添加附件" title="添加附件" disabled={uploading || loading || !loaded || attachments.length>=8} onClick={() => attachRef.current?.click()}>{uploading ? <Loader2 size={14} className="spin"/> : <Paperclip size={14}/>}<span className="visually-hidden">添加附件</span></button>
           <input ref={attachRef} type="file" hidden accept={chatFileAccept} multiple onChange={event => { const files = [...event.target.files || []]; event.target.value = ''; void addFiles(files); }}/>
           <div className="chat-model-inline"><ContextUsage input={previewInput} window={selectedDetail?.context_window} usage={lastMeasured?.usage} lastContext={lastMeasured?.contextUsage} generating={generating || !!routingTurn} disabled={loading || !loaded || !catalog?.available} truncate={truncateHistory} onTruncate={setTruncateHistory}/><ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/></div>
-          <div className="chat-input-toolbar-end">
+          <div className="chat-input-toolbar-end"><MCPPicker servers={mcpList} selected={mcpIds || []} onChange={setMCPIds} onManage={props.onManageMCP} disabled={loading || !loaded}/>
             <button ref={skillTriggerRef} type="button" className={`chat-skill-toggle${skillMenuOpen ? ' is-open' : ''}`} aria-label="选择 Skill" aria-haspopup="menu" aria-expanded={skillMenuOpen} onClick={() => setSkillMenuOpen(value => !value)}><Sparkles size={12}/>Skill <span>{skillIds?.length || 0}</span><ChevronDown size={11}/></button>
             <label className="chat-scope-inline"><StyledSelect aria-label="对话参考范围" value={scope} disabled={loading || !loaded} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
             <div className="chat-input-buttons">{(routingTurn || generating) && <button type="button" className="subtle-button" aria-label={routingTurn ? '停止判断' : '停止生成'} title={routingTurn ? '停止判断' : '停止生成'} onClick={() => controller.current?.abort()}><Square size={14}/></button>}<button type="submit" className="primary-button compact" aria-label="发送" title={routingTurn || generating ? '加入队列，当前回答结束后发送' : '发送'} disabled={(!question.trim()&&!attachments.length) || uploading || loading || !loaded || !catalog?.available}><Send size={14}/></button></div>

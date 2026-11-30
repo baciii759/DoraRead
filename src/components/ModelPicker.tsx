@@ -117,15 +117,22 @@ export default function ModelPicker({ models, details, value, effort, onChange, 
       close();
     };
     const dismissOnViewportChange = () => close();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault(); event.stopPropagation(); close();
+      triggerRef.current?.focus({ preventScroll: true });
+    };
     const dismissOnScroll = (event: Event) => {
       if (menuRef.current?.contains(event.target as Node)) return;
       close();
     };
     document.addEventListener('mousedown', dismiss);
+    document.addEventListener('keydown', escape, true);
     window.addEventListener('resize', dismissOnViewportChange);
     document.addEventListener('scroll', dismissOnScroll, true);
     return () => {
       document.removeEventListener('mousedown', dismiss);
+      document.removeEventListener('keydown', escape, true);
       window.removeEventListener('resize', dismissOnViewportChange);
       document.removeEventListener('scroll', dismissOnScroll, true);
     };

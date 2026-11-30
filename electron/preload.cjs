@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('folio', {
   localLinks: () => invoke('local-links'),
   linkLocal: (cloudPath, file, version) => invoke('link-local', cloudPath, file, version),
   mirrorLocal: (cloudPath, content, version) => invoke('mirror-local', cloudPath, content, version),
+  listDocuments: () => invoke('list-documents'),
   bootstrap: () => invoke('bootstrap'),
   pendingFiles: () => invoke('pending-files'),
   open: () => invoke('open'),

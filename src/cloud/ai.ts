@@ -1,3 +1,4 @@
+import type { MCPActivity } from './mcp';
 import type { Anchor } from '../types';
 import { contextRequest, type ContextPlan, type ContextUsageData } from './context';
 
@@ -9,7 +10,7 @@ export interface ChatUsage {
 }
 export type AIScope = 'selection' | 'document' | 'none';
 export interface AIReference { anchor: Anchor; scope: AIScope; nonce: number; version: string; commentCitation?: CommentCitation }
-export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: AIScope; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
+export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: AIScope; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; initialMCPIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
 export interface AITurn { question: string; answer: string; attachmentIds?: string[] }
 export interface AIResult { turnId?: string; question: string; answer: string; model: string; complete: boolean }
 export interface ModelDetail {
@@ -169,6 +170,7 @@ export interface AgentEditContext {
   previousContent: string; previousSummary: string; feedback: string[];
 }
 export type AgentTurnStreamEvent =
+  | { type: 'tool'; activity: MCPActivity }
   | { type: 'route'; action: AgentRouteAction }
   | { type: 'trace'; traceId: string }
   | { type: 'context'; plan: ContextPlan }
@@ -180,7 +182,7 @@ export interface AgentTurnRequest {
   context: AIContext; question: string; model: string; reasoningEffort: string; history: AITurn[];
   skillIds: string[]; attachmentIds: string[]; pendingEdit?: { instruction: string; summary: string };
   editContext?: AgentEditContext; editorDirty?: boolean;
-  turnId?: string; contextMode?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean;
+  mcpIds?: string[]; turnId?: string; contextMode?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean;
 }
 export interface AgentTurnResult {
   action: AgentRouteAction; preview?: DocumentEditPreview; usage?: ChatUsage;
@@ -235,7 +237,8 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
     const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     if (!data) return;
     const value = JSON.parse(data);
-    if (event === 'context') { onEvent({ type: 'context', plan: value as ContextPlan }); }
+    if (event === 'tool' && typeof value.id === 'string') { onEvent({type:'tool',activity:value as MCPActivity}); }
+    else if (event === 'context') { onEvent({ type: 'context', plan: value as ContextPlan }); }
     else if (event === 'route') {
       if (value.action !== 'answer' && value.action !== 'edit') throw new Error('Agent 返回了无效操作，请重新发送');
       const nextAction: AgentRouteAction = value.action;
@@ -275,7 +278,7 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
   return { action: finalAction, preview, usage };
 }
 
-export interface ChatTurn {
+export interface ChatTurn { mcpIds?: string[];
   id: string; context: AIContext; question: string; answer: string; model: string; skillIds: string[];
   status: 'generating' | 'done' | 'stopped' | 'error'; createdAt: number; synced?: boolean;
   sessionId?: string; attachments?: ChatAttachment[]; reasoning?: string; usage?: ChatUsage; traceId?: string; contextUsage?: ContextUsageData;
@@ -284,11 +287,11 @@ export interface ChatSession { id: string; documentPath: string; documentName: s
 export interface SessionPage { sessions: ChatSession[]; defaultSession: ChatSession; hasMore: boolean }
 export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: number; session: ChatSession }
 
-export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = [], options: { turnId?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean; onTrace?: (traceId: string) => void; onContext?: (plan: ContextPlan) => void } = {}): Promise<ChatUsage | undefined> {
+export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = [], options: { mcpIds?: string[]; onTool?: (activity: MCPActivity) => void; turnId?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean; onTrace?: (traceId: string) => void; onContext?: (plan: ContextPlan) => void } = {}): Promise<ChatUsage | undefined> {
   const response = await fetch('/api/ai/ask', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
-    body: JSON.stringify(contextRequest({ context, question, model, reasoningEffort, history, skillIds, attachmentIds, turnId: options.turnId, pendingTurns: options.pendingTurns, truncateHistory: options.truncateHistory })),
+    body: JSON.stringify(contextRequest({ context, question, model, reasoningEffort, history, skillIds, attachmentIds, mcpIds: options.mcpIds, turnId: options.turnId, pendingTurns: options.pendingTurns, truncateHistory: options.truncateHistory })),
   });
   const traceId = response.headers.get('X-Folio-Trace-ID'); if (traceId) options.onTrace?.(traceId);
   if (!response.ok) {
@@ -303,7 +306,8 @@ export async function streamAnswer(context: AIContext, question: string, model: 
     const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     if (!data) return;
     const value = JSON.parse(data);
-    if (event === 'context') options.onContext?.(value as ContextPlan);
+    if (event === 'tool') options.onTool?.(value as MCPActivity);
+    else if (event === 'context') options.onContext?.(value as ContextPlan);
     else if (event === 'delta' && typeof value.text === 'string') onDelta(value.text);
     else if (event === 'reasoning' && typeof value.text === 'string') onReasoning?.(value.text);
     else if (event === 'done') {

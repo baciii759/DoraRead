@@ -36,6 +36,8 @@ import (
 
 type Object = map[string]any
 type Document struct {
+	PDF       *PDFMetadata      `json:"pdf,omitempty"`
+	OriginPDF string            `json:"originPdf,omitempty"`
 	ID        string            `json:"id"`
 	Name      string            `json:"name"`
 	Title     string            `json:"title"`
@@ -430,7 +432,17 @@ func (s *Server) view(d *Document) (Object, error) {
 	if e != nil {
 		return nil, e
 	}
-	return Object{"path": "cloud:" + d.ID, "name": d.Name, "content": string(b), "version": d.Version, "modifiedAt": d.Modified, "assetBase": "/api/assets/" + d.ID + "/", "state": d.State, "readonly": d.Readonly, "revision": d.Revision}, nil
+	view := Object{"path": "cloud:" + d.ID, "name": d.Name, "content": string(b), "version": d.Version, "modifiedAt": d.Modified, "assetBase": "/api/assets/" + d.ID + "/", "state": d.State, "readonly": d.Readonly, "revision": d.Revision}
+	if d.PDF != nil {
+		view["kind"] = "pdf"
+		metadata := clone(*d.PDF)
+		view["pdf"] = metadata
+		view["sourceURL"] = "/api/documents/" + d.ID + "/pdf?v=" + d.PDF.Hash
+	}
+	if d.OriginPDF != "" {
+		view["originPdf"] = "cloud:" + d.OriginPDF
+	}
+	return view, nil
 }
 func (s *Server) views() ([]Object, error) {
 	docs := []Object{}
@@ -470,6 +482,12 @@ func validateState(state Object) error {
 		prefix, pok := a["prefix"].(string)
 		suffix, sok := a["suffix"].(string)
 		start, ok := a["start"].(float64)
+		if page, exists := a["page"]; exists {
+			number, ok := page.(float64)
+			if !ok || number < 1 || number > 2000 || number != float64(int(number)) {
+				return false
+			}
+		}
 		return quote != "" && len(quote) <= 80000 && pok && sok && len(prefix) <= 400 && len(suffix) <= 400 && ok && start >= 0 && start == float64(int64(start))
 	}
 	ids := map[string]bool{}
@@ -531,6 +549,9 @@ func validateState(state Object) error {
 	if len(b) > 8<<20 {
 		return fail(413, "批注资料过大")
 	}
+	if value, exists := state["pdf"]; exists && !validatePDFView(value) {
+		return fail(400, "PDF 阅读位置无效")
+	}
 	scroll, ok := state["scroll"].(float64)
 	if !ok || scroll < 0 || scroll > 1 {
 		return fail(400, "阅读位置无效")
@@ -547,7 +568,7 @@ func merge(base, current, next any, field string) (any, error) {
 	if reflect.DeepEqual(base, current) || reflect.DeepEqual(current, next) {
 		return next, nil
 	}
-	if field == "scroll" {
+	if field == "scroll" || field == "pdf" {
 		return next, nil
 	}
 	b, bok := base.(map[string]any)
@@ -815,6 +836,42 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		s.library.Sessions[device] = session
 		s.library.DefaultSession = session
 		return true, s.persist()
+	case "/api/documents":
+		if r.Method != "GET" {
+			return nil, fail(405, "请求方法不支持")
+		}
+		items := []Object{}
+		opened := map[string]int64{}
+		for _, item := range s.library.Recents {
+			opened[item.Path] = item.Opened
+		}
+		for _, doc := range s.library.Documents {
+			scroll, _ := doc.State["scroll"].(float64)
+			comments, _ := doc.State["comments"].([]any)
+			item := Object{"path": "cloud:" + doc.ID, "name": doc.Name, "title": doc.Title, "version": doc.Version, "modifiedAt": doc.Modified, "openedAt": opened["cloud:"+doc.ID], "readonly": doc.Readonly, "scroll": scroll, "commentsCount": len(comments)}
+			if doc.PDF != nil {
+				item["kind"] = "pdf"
+				item["pageCount"] = len(doc.PDF.Pages)
+			}
+			items = append(items, item)
+		}
+		return Object{"documents": items}, nil
+	case "/api/documents/import-pdf":
+		if r.Method != "POST" {
+			return nil, fail(405, "请求方法不支持")
+		}
+		var input PDFImport
+		if err := decodeBody(w, r, &input); err != nil {
+			return nil, err
+		}
+		doc, err := s.importPDF(input)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.persist(); err != nil {
+			return nil, err
+		}
+		return s.view(doc)
 	case "/api/documents/import":
 		if r.Method != "POST" {
 			return nil, fail(405, "请求方法不支持")
@@ -986,7 +1043,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 					return nil, e
 				}
 				if d.Readonly {
-					return nil, fail(403, "内置指南请先创建副本")
+					return nil, fail(403, readonlyHelp(d))
 				}
 				if d.Version != input.Version {
 					return nil, fail(409, "文件已在另一端修改，当前草稿已保留。请重新载入或另存副本")
@@ -1008,6 +1065,21 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, fail(405, "请求方法不支持")
 		}
 		switch parts[1] {
+		case "pdf":
+			return nil, s.servePDFSource(w, r, d)
+		case "parsed":
+			if r.Method != "POST" {
+				return nil, fail(405, "请求方法不支持")
+			}
+			draft, err := s.pdfDraft(d)
+			if err != nil {
+				return nil, err
+			}
+			if err = s.persist(); err != nil {
+				return nil, err
+			}
+			v, err := s.view(draft)
+			return Object{"document": v, "recents": s.library.Recents}, err
 		case "touch":
 			if r.Method != "POST" {
 				return nil, fail(405, "请求方法不支持")

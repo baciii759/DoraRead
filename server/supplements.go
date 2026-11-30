@@ -567,7 +567,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		err = fail(409, "原文已更新，请关闭提问窗口后重新打开")
 	}
 	if err == nil && doc.Readonly {
-		err = fail(403, "当前文档只读，请创建副本后补充")
+		err = fail(403, readonlyHelp(doc))
 	}
 	if err == nil {
 		source, err = s.contents(doc)

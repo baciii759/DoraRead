@@ -80,7 +80,7 @@
   [data-platform="web"] .comments-panel { right: 0; width: min(420px, 100%); }
   [data-platform="web"] .mobile-panel-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; min-height: 64px; padding: 4px 0; }
   [data-platform="web"] .mobile-panel-heading h2 { font-size: 18px; font-weight: 500; color: var(--strong); }
-  [data-platform="web"] .sidebar .library-heading { display: none; }
+  [data-platform="web"] .sidebar.mobile-outline .library-heading { display: none; }
   [data-platform="web"] .open-file-button { font-size: 14px; min-height: 48px; padding: 12px; flex-shrink: 0; }
   [data-platform="web"] .library-search { margin: 16px 4px; min-height: 40px; flex-shrink: 0; }
   [data-platform="web"] .library-search input { font-size: 16px; }

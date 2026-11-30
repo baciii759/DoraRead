@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -68,6 +69,7 @@ func (s *Server) mcpAuthenticated(r *http.Request) bool {
 }
 
 type mcpRequest struct {
+	ctx     context.Context
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
@@ -93,7 +95,7 @@ type mcpTool struct {
 }
 
 func mcpTools() []mcpTool {
-	return []mcpTool{
+	return append([]mcpTool{
 		{
 			Name:        "list_documents",
 			Description: "列出 DoraRead 资料库中的全部文档，返回每篇的 id、path、名称、标题、版本、修改时间与只读状态。",
@@ -101,7 +103,7 @@ func mcpTools() []mcpTool {
 		},
 		{
 			Name:        "get_document",
-			Description: "按 id 拉取一篇文档的 Markdown 正文。id 来自 list_documents，可传纯 id，也可传带 cloud: 前缀的 path。",
+			Description: "按 id 拉取 Markdown 正文或 PDF 提取文字。PDF 另提供原件资源 URI。id 来自 list_documents，可传纯 id，也可传带 cloud: 前缀的 path。",
 			InputSchema: Object{
 				"type": "object",
 				"properties": Object{
@@ -121,7 +123,7 @@ func mcpTools() []mcpTool {
 				"required": []any{"query"},
 			},
 		},
-	}
+	}, conversationMCPTools()...)
 }
 
 func mcpToolResult(text string) Object {
@@ -163,6 +165,7 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	req.ctx = r.Context()
 	resp := mcpResponse{JSONRPC: "2.0", ID: req.ID}
 	if result, rpcErr := s.handleMCP(req); rpcErr != nil {
 		resp.Error = rpcErr
@@ -178,10 +181,16 @@ func (s *Server) handleMCP(req mcpRequest) (any, *mcpError) {
 		return s.mcpInitialize(req.Params), nil
 	case "ping":
 		return Object{}, nil
+	case "resources/list":
+		return Object{"resources": []any{}}, nil
+	case "resources/templates/list":
+		return Object{"resourceTemplates": []any{Object{"uriTemplate": "doraread://ai-attachments/{id}", "name": "AI 对话附件"}, Object{"uriTemplate": "doraread://pdf/{id}", "name": "PDF 原件"}}}, nil
+	case "resources/read":
+		return s.mcpReadResource(req.Params)
 	case "tools/list":
 		return Object{"tools": mcpTools()}, nil
 	case "tools/call":
-		return s.mcpCallTool(req.Params)
+		return s.mcpCallTool(req.ctx, req.Params)
 	default:
 		return nil, &mcpError{Code: -32601, Message: "未知方法: " + req.Method}
 	}
@@ -197,12 +206,12 @@ func (s *Server) mcpInitialize(params json.RawMessage) Object {
 	}
 	return Object{
 		"protocolVersion": version,
-		"capabilities":    Object{"tools": Object{"listChanged": false}},
+		"capabilities":    Object{"tools": Object{"listChanged": false}, "resources": Object{"subscribe": false, "listChanged": false}},
 		"serverInfo":      Object{"name": "DoraRead", "title": "DoraRead 资料库", "version": appVersion},
 	}
 }
 
-func (s *Server) mcpCallTool(params json.RawMessage) (any, *mcpError) {
+func (s *Server) mcpCallTool(ctx context.Context, params json.RawMessage) (any, *mcpError) {
 	var input struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -210,9 +219,19 @@ func (s *Server) mcpCallTool(params json.RawMessage) (any, *mcpError) {
 	if json.Unmarshal(params, &input) != nil || input.Name == "" {
 		return nil, &mcpError{Code: -32602, Message: "无效的 tools/call 参数"}
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if input.Name == "get_ai_turn_context" {
+		return s.mcpGetTurnContext(ctx, input.Arguments)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch input.Name {
+	case "list_ai_conversations":
+		return s.mcpListConversations(input.Arguments)
+	case "get_ai_conversation":
+		return s.mcpGetConversation(input.Arguments)
 	case "list_documents":
 		docs := s.mcpListDocuments()
 		text, _ := json.MarshalIndent(docs, "", "  ")
@@ -237,6 +256,7 @@ func (s *Server) mcpListDocuments() []Object {
 			"version":    d.Version,
 			"modifiedAt": d.Modified,
 			"readonly":   d.Readonly,
+			"kind":       documentKind(d),
 		})
 	}
 	sort.Slice(docs, func(i, j int) bool {
@@ -260,7 +280,18 @@ func (s *Server) mcpGetDocument(args map[string]any) (any, *mcpError) {
 	if err != nil {
 		return nil, &mcpError{Code: -32603, Message: "读取文档失败: " + err.Error()}
 	}
-	return mcpToolResult(string(content)), nil
+	result := mcpToolResult(string(content))
+	if d.PDF != nil {
+		result["content"] = append(result["content"].([]any), Object{"type": "resource_link", "uri": "doraread://pdf/" + d.ID, "name": d.Name, "mimeType": "application/pdf"})
+	}
+	return result, nil
+}
+
+func documentKind(d *Document) string {
+	if d.PDF != nil {
+		return "pdf"
+	}
+	return "markdown"
 }
 
 func (s *Server) mcpSearchDocuments(args map[string]any) (any, *mcpError) {

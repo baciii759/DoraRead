@@ -95,9 +95,9 @@ for (const engine of ['Chrome', 'WebKit']) {
 
     test('creates and replies to selection comments, navigates to quotes, and preserves desktop panel preferences', async () => {
       await select(page, quote); await expectFits(page, page.locator('.selection-toolbar')); await page.locator('.selection-toolbar').getByRole('button', { name: '评论', exact: true }).tap();
-      await page.getByRole('textbox', { name: '评论内容', exact: true }).fill('来自手机的旁注。'); await page.getByRole('button', { name: '发布', exact: true }).tap();
+      await page.getByRole('textbox', { name: '评论内容（支持 Markdown）', exact: true }).fill('来自手机的旁注。'); await page.getByRole('button', { name: '发布', exact: true }).tap();
       await expect(page.locator('.thread-message')).toHaveCount(1); await expect(peer.locator('.thread-message')).toHaveCount(1);
-      await page.locator('.thread-reply-trigger').first().tap(); await page.getByRole('textbox', { name: '回复评论', exact: true }).fill('在手机上回复。'); await page.getByRole('button', { name: '发送回复' }).tap(); await expect(peer.locator('.thread-message')).toHaveCount(2);
+      await page.locator('.thread-reply-trigger').first().tap(); await page.getByRole('textbox', { name: '回复评论（支持 Markdown）', exact: true }).fill('在手机上回复。'); await page.getByRole('button', { name: '发送回复' }).tap(); await expect(peer.locator('.thread-message')).toHaveCount(2);
       await page.locator('.comment-quote').first().tap(); await expect(page.locator('.comments-panel')).toBeHidden();
       await nav('书库').tap(); const list = page.locator('.recent-files'); const before = await list.evaluate(element => [element.scrollHeight, element.scrollWidth]);
       await page.getByRole('button', { name: '管理 移动阅读.md', exact: true }).tap(); await expectFits(page, page.getByRole('menu', { name: '文件操作' })); await page.getByRole('menuitem', { name: '置顶文件', exact: true }).tap(); expect(await list.evaluate(element => [element.scrollHeight, element.scrollWidth])).toEqual(before);
@@ -108,15 +108,15 @@ for (const engine of ['Chrome', 'WebKit']) {
 
     test('streams an answer with the chosen model, saves it as a cloud comment, and adds a reviewed source draft', async ({}, testInfo) => {
       await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).tap(); await expect(page.getByRole('dialog', { name: '对这段文字提问' })).toBeVisible();
-      await page.getByRole('combobox', { name: '回答模型' }).selectOption('other-model'); await page.getByRole('textbox', { name: '向 AI 提问' }).fill('解释选中文字并给出例子'); await page.getByRole('button', { name: '发送问题', exact: true }).tap();
+      await page.getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:'other-model',exact:true}).click(); await page.getByRole('textbox', { name: '向 AI 提问' }).fill('解释选中文字并给出例子'); await page.getByRole('button', { name: '发送问题', exact: true }).tap();
       await expect(page.locator('.ai-answer')).toContainText('模型 other-model 给出的具体补充。'); await expect(page.locator('.ai-answer-heading')).toContainText('回答完成');
       expect(prompts.at(-1).model).toBe('other-model'); expect(prompts.at(-1).prompt).toContain(quote); expect(prompts.at(-1).prompt).not.toContain('没有发送给 AI 的私密段落');
-      await page.getByRole('combobox', { name: '回答模型' }).selectOption('test-model'); await page.getByRole('button', { name: '保存为旁注', exact: true }).tap();
+      await page.getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:'test-model',exact:true}).click(); await page.getByRole('button', { name: '保存为旁注', exact: true }).tap();
       await expect(page.locator('.ai-modal')).toHaveCount(0); await expect(peer.locator('.thread-message')).toHaveCount(4); await expect(peer.locator('.thread-message').last()).toContainText('OpenAI · other-model');
       await page.getByRole('button', { name: '关闭评论面板' }).tap(); await select(page, quote); await page.getByRole('button', { name: 'AI 提问', exact: true }).tap(); await page.getByRole('button', { name: '展开提问窗口', exact: true }).tap();
       await expect(page.locator('.ai-answer')).toContainText('具体补充'); await page.getByRole('button', { name: '加入源文草稿', exact: true }).tap();
       await expect(page.getByRole('textbox', { name: 'Markdown 源文', exact: true })).toHaveValue(/## 阅读补充/); await page.locator('.source-heading').getByRole('button', { name: '保存', exact: true }).tap();
-      await expect(peer.locator('.markdown-body')).toContainText('模型 other-model 给出的具体补充。'); await nav('阅读').tap();
+      await expect(peer.locator('.reader-container .markdown-body')).toContainText('模型 other-model 给出的具体补充。'); await nav('阅读').tap();
       await page.screenshot({ path: testInfo.outputPath(`folio-mobile-${engine.toLowerCase()}.png`), scale: 'css', animations: 'disabled' });
     });
 

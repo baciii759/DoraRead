@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 func readAIInput(w http.ResponseWriter, r *http.Request, limit int64) (AIInput, error) {
@@ -32,6 +34,9 @@ func validateAIInput(input *AIInput) error {
 	}
 	if !validAIScope(input.Scope) {
 		return fail(400, "请选择有效的提问范围")
+	}
+	if len(input.MCPIDs) > 8 {
+		return fail(400, "每次最多选择 8 个 MCP 服务")
 	}
 	if input.Question == "" || len(input.Question) > 12000 || (input.Scope != "none" && strings.TrimSpace(input.Anchor.Quote) == "") ||
 		len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 {
@@ -198,6 +203,20 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "edit" {
+		if len(input.MCPIDs) > 0 {
+			ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
+			defer cancel()
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(490 * time.Second))
+			prepared, err = s.prepareMCPAnswer(ctx, prepared, trace, func(activity MCPActivity) error {
+				return supplementEvent(w, http.NewResponseController(w), "tool", activity)
+			})
+			if err != nil {
+				trace.finish("", err)
+				sendAIStreamError(w, err)
+				return
+			}
+			input.prepared = prepared
+		}
 		s.serveDocumentEditWithTrace(w, r, agentDocumentEditInput(input), trace, true, true)
 		return
 	}
