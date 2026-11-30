@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Expand, History, Loader2, MessageSquarePlus, Paperclip, Plus, Quote, RefreshCw, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Expand, History, Loader2, MessageSquarePlus, Paperclip, Plus, Quote, RefreshCw, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
 import type { Anchor, ReaderDocument } from '../types';
 import { request } from '../cloud/bridge';
 import { streamAgentTurn, type AIContext, type AIScope, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit } from '../cloud/ai';
@@ -398,22 +398,29 @@ function ChatConversation(props: ConversationProps) {
       {storageError && <p className="chat-error" role="alert">本机草稿空间不足，请复制尚未同步的回答。</p>}
       <div className="chat-input-shell">
         {!!attachments.length && <ChatMedia files={attachments} onRemove={id=>setAttachments(old=>old.filter(file=>file.id!==id))} disabled={uploading} uploading={uploading} onError={setError}/>}
-        <textarea ref={inputRef} aria-label="AI 对话内容" rows={3} value={question} disabled={loading || !loaded} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={scope === 'selection' ? '针对引用的文字提问，或直接说“删除这段、替换为…”' : scope === 'none' ? '不参考当前文档，像普通 AI 对话一样提问…' : '提问，或直接说“新增二级标题…、删除…、替换…、重排…”'} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void ask(); } }}/>
+        <textarea ref={inputRef} aria-label="AI 对话内容" rows={3} value={question} disabled={loading || !loaded} maxLength={4000} onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();void addFiles([...event.clipboardData.files]);}}} placeholder={scope === 'selection' ? '针对引用的文字提问，或直接说“删除这段、替换为…”' : scope === 'none' ? '不参考当前文档，像普通 AI 对话一样提问…' : '提问，或直接说“新增二级标题…、删除…、替换…、重排…”'} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return; if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void ask(); } }}/>
         <div className="chat-send-row chat-input-status" aria-live="polite">{routingTurn ? <small>Agent 正在判断是回答还是修改文档…</small> : generating ? <small>{turns.some(turn => turn.status === 'generating' && editStates[turn.id]) ? '正在修改文档' : '正在回答当前问题'}</small> : uploading ? <small>正在上传附件</small> : !loaded ? <small>读取云端对话中</small> : pending.length ? <small>对话同步中</small> : props.pendingEdit?.path === doc.path ? <small>有待确认的文档修改，输入即可继续调整或提问</small> : null}{queuedCount > 0 && <small className="chat-queued">已排队 {queuedCount} 条，当前回答结束后自动发送<button type="button" onClick={() => { queued.current = []; setQueuedCount(0); }}>清空</button></small>}</div>
         <div className="chat-input-toolbar">
           <button type="button" className="chat-attach-button chat-attach-icon" aria-label="添加附件" title="添加附件" disabled={uploading || loading || !loaded || attachments.length>=8} onClick={() => attachRef.current?.click()}>{uploading ? <Loader2 size={14} className="spin"/> : <Paperclip size={14}/>}<span className="visually-hidden">添加附件</span></button>
           <input ref={attachRef} type="file" hidden accept={chatFileAccept} multiple onChange={event => { const files = [...event.target.files || []]; event.target.value = ''; void addFiles(files); }}/>
           <div className="chat-model-inline"><ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/></div>
           <div className="chat-input-toolbar-end">
-            <button ref={skillTriggerRef} type="button" className={`chat-skill-toggle${skillMenuOpen ? ' is-open' : ''}`} aria-label="选择 Skill" aria-expanded={skillMenuOpen} onClick={() => setSkillMenuOpen(value => !value)}><Sparkles size={12}/>Skill <span>{skillIds?.length || 0}</span></button>
+            <button ref={skillTriggerRef} type="button" className={`chat-skill-toggle${skillMenuOpen ? ' is-open' : ''}`} aria-label="选择 Skill" aria-haspopup="menu" aria-expanded={skillMenuOpen} onClick={() => setSkillMenuOpen(value => !value)}><Sparkles size={12}/>Skill <span>{skillIds?.length || 0}</span><ChevronDown size={11}/></button>
             <label className="chat-scope-inline"><StyledSelect aria-label="对话参考范围" value={scope} disabled={loading || !loaded} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
             <div className="chat-input-buttons">{(routingTurn || generating) && <button type="button" className="subtle-button" aria-label={routingTurn ? '停止判断' : '停止生成'} title={routingTurn ? '停止判断' : '停止生成'} onClick={() => controller.current?.abort()}><Square size={14}/></button>}<button type="submit" className="primary-button compact" aria-label="发送" title={routingTurn || generating ? '加入队列，当前回答结束后发送' : '发送'} disabled={(!question.trim()&&!attachments.length) || uploading || loading || !loaded || !catalog?.available}><Send size={14}/></button></div>
           </div>
         </div>
       </div>
       <FloatingMenu open={skillMenuOpen} anchorRef={skillTriggerRef} onClose={() => setSkillMenuOpen(false)} label="选择 Skill" className="skill-menu">
-        <div className="skill-menu-list">{skills.map(skill => <label key={skill.id} className="skill-menu-item"><input type="checkbox" checked={skillIds?.includes(skill.id) || false} disabled={(skillIds?.length || 0) >= 8 && !skillIds?.includes(skill.id)} onChange={event => setSkillIds(current => event.target.checked ? [...current || [], skill.id] : current?.filter(id => id !== skill.id))}/><span>{skill.name}</span></label>)}{!skills.length && <span className="ai-note">尚未配置 Skill</span>}</div>
-        <button type="button" className="skill-menu-manage" onClick={props.onManageSkills} disabled={busy}><Settings2 size={12}/>管理 Skill</button>
+        <div className="skill-menu-header"><span>使用 Skill</span><small aria-live="polite">已选 {skillIds?.length || 0} / 8</small></div>
+        <div className="skill-menu-list">{skills.map(skill => {
+          const selected = skillIds?.includes(skill.id) || false;
+          return <button key={skill.id} type="button" role="menuitemcheckbox" aria-checked={selected} tabIndex={-1} title={skill.name} className={`skill-menu-item${selected ? ' is-selected' : ''}`} disabled={(skillIds?.length || 0) >= 8 && !selected} onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest' })} onClick={event => {
+            event.stopPropagation();
+            setSkillIds(current => current?.includes(skill.id) ? current.filter(id => id !== skill.id) : (current?.length || 0) < 8 ? [...current || [], skill.id] : current);
+          }}><span className="skill-menu-icon" aria-hidden="true"><Sparkles size={14}/></span><span className="skill-menu-name">{skill.name}</span><span className="skill-menu-check" aria-hidden="true">{selected && <Check size={15}/>}</span></button>;
+        })}{!skills.length && <div className="skill-menu-empty">尚未配置 Skill</div>}</div>
+        <div className="skill-menu-footer"><button type="button" role="menuitem" tabIndex={-1} className="skill-menu-manage" onClick={props.onManageSkills} disabled={busy}><Settings2 size={14}/><span>管理 Skill</span><ChevronRight size={14}/></button></div>
       </FloatingMenu>
     </form>
   </section>;
