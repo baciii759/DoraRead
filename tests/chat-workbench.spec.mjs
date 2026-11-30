@@ -120,4 +120,42 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
   expect(errors).toEqual([]);
  });
 
+ test('keeps context usage visible when pinning a hover preview',async({},info)=>{
+  await openAI(page);
+  await page.route('**/api/ai/context/preview',async route=>{
+   const response=await route.fetch(),data=await response.json();
+   if(route.request().postDataJSON().contextDetails)await new Promise(resolve=>setTimeout(resolve,350));
+   await route.fulfill({response,json:data});
+  });
+  const trigger=conversation(page).getByRole('button',{name:'查看会话上下文',exact:true});
+  await trigger.hover();
+  const popup=page.getByRole('dialog',{name:'当前会话上下文',exact:true});
+  await expect(popup.locator('.context-token-count')).toContainText('Token');
+  const text=await popup.locator('.context-token-count').innerText();
+  await page.evaluate(()=>{
+   window.contextPinFrames=[];window.contextPinDone=false;
+   const until=performance.now()+700;
+   const sample=()=>{
+    const el=document.querySelector('.context-popover');
+    window.contextPinFrames.push({expanded:!!el?.classList.contains('is-expanded'),visible:!!el&&getComputedStyle(el).visibility!=='hidden',tokens:el?.querySelector('.context-token-count')?.textContent||''});
+    if(performance.now()<until)requestAnimationFrame(sample);else window.contextPinDone=true;
+   };requestAnimationFrame(sample);
+  });
+  await trigger.click();
+  await page.waitForFunction(()=>window.contextPinDone);
+  const frames=await page.evaluate(()=>window.contextPinFrames),expanded=frames.filter(frame=>frame.expanded);
+  expect(expanded.length).toBeGreaterThan(5);
+  expect(expanded.every(frame=>frame.visible&&frame.tokens.replace(/\s/g,'')===text.replace(/\s/g,''))).toBe(true);
+  const first=frames.findIndex(frame=>frame.expanded);
+  expect(frames.slice(first).every(frame=>frame.expanded&&frame.visible)).toBe(true);
+  await page.mouse.move(5,5);await page.waitForTimeout(200);await expect(popup).toBeVisible();
+  await popup.getByRole('button',{name:/对话历史/}).click();
+  await expect(popup.locator('pre')).not.toBeEmpty();
+  await page.screenshot({path:info.outputPath('context-without-flicker.png'),animations:'disabled'});
+  await page.keyboard.press('Escape');await expect(popup).toHaveCount(0);
+  await trigger.click();await expect(popup).toContainText('当前待发送');
+  await popup.getByRole('button',{name:'关闭上下文',exact:true}).click();await expect(popup).toHaveCount(0);
+  await page.unrouteAll({behavior:'wait'});expect(errors).toEqual([]);
+ });
+
 });
