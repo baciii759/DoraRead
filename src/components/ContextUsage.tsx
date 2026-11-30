@@ -12,31 +12,40 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false), [pinned, setPinned] = useState(false);
-  const [plan, setPlan] = useState<ContextPlan | null>(null), [loading, setLoading] = useState(false), [error, setError] = useState('');
+  const [preview, setPreview] = useState<{ key: string; plan: ContextPlan; details: boolean } | null>(null);
+  const [loading, setLoading] = useState(false), [error, setError] = useState('');
   const [retry, setRetry] = useState(0), [sections, setSections] = useState<Set<string>>(new Set());
   const [position, setPosition] = useState({ left: 0, top: 0, maxHeight: 0, upward: false, ready: false });
-  const timer = useRef<number | null>(null), suppressFocus = useRef(false);
+  const timer = useRef<number | null>(null), hoverTimer = useRef<number | null>(null), pinnedRef = useRef(false), suppressFocus = useRef(false);
   const payload = JSON.stringify(input);
+  const plan = preview?.key === payload ? preview.plan : null;
+  const hasDetails = preview?.key === payload && preview.details;
   const measured = !!usage && usage.inputTokens > 0;
   const capacity = modelWindow && modelWindow > 0 ? modelWindow : lastContext?.windowKnown ? lastContext.window : undefined;
   const tokens = measured ? usage.inputTokens + (usage.outputTokens || 0) : plan?.inputTokens;
   const ratio = tokens === undefined ? null : contextWindowPercent(tokens, capacity);
   const percentage = ratio === null ? null : Math.round(ratio);
   const remaining = ratio === null ? null : Math.max(0, Math.round(100 - ratio));
-  const clearTimer = () => { if (timer.current !== null) { clearTimeout(timer.current); timer.current = null; } };
+  const clearTimer = () => {
+    if (timer.current !== null) { clearTimeout(timer.current); timer.current = null; }
+    if (hoverTimer.current !== null) { clearTimeout(hoverTimer.current); hoverTimer.current = null; }
+  };
   const close = (restore = false) => {
-    clearTimer(); setOpen(false); setPinned(false); setSections(new Set());
+    clearTimer(); pinnedRef.current = false; setOpen(false); setPinned(false); setSections(new Set());
     if (restore && document.activeElement !== trigger.current) { suppressFocus.current = true; trigger.current?.focus({ preventScroll: true }); }
   };
-  const scheduleClose = () => { clearTimer(); if (!pinned) timer.current = window.setTimeout(() => setOpen(false), 150); };
-  const show = (pin = false) => { if (disabled) return; clearTimer(); setOpen(true); if (pin) setPinned(true); };
+  const scheduleClose = () => { clearTimer(); if (!pinnedRef.current) timer.current = window.setTimeout(() => { if (!pinnedRef.current) close(); }, 150); };
+  const show = (pin = false) => { if (disabled) return; clearTimer(); setOpen(true); if (pin) { pinnedRef.current = true; setPinned(true); } };
+  const scheduleOpen = () => { clearTimer(); if (!disabled && !open) hoverTimer.current = window.setTimeout(() => show(), 120); };
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    setLoading(true); setError(''); setPlan(null);
+    setLoading(true); setError('');
     const work = setTimeout(() => {
-      void previewContext(JSON.parse(payload), pinned, controller.signal).then(value => { if (!controller.signal.aborted) setPlan(value); })
+      void previewContext(JSON.parse(payload), pinned, controller.signal).then(value => {
+        if (!controller.signal.aborted) setPreview(previous => !pinned && previous?.key === payload && previous.details && previous.plan.id === value.id ? previous : { key: payload, plan: value, details: pinned });
+      })
         .catch(error => { if (!controller.signal.aborted) setError((error as Error).message); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
@@ -68,7 +77,7 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
     return () => { observer.disconnect(); window.removeEventListener('resize', update); window.visualViewport?.removeEventListener('resize', update);
       document.removeEventListener('pointerdown', outside, true); document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', escape, true); document.removeEventListener('scroll', scroll, true); };
-  }, [open]);
+  }, [open, pinned]);
   useEffect(() => { if (open && pinned) panel.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true }); }, [open, pinned]);
   useEffect(() => () => clearTimer(), []);
   useEffect(() => { if (disabled) close(); }, [disabled]);
@@ -76,7 +85,7 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
   return <>
     <button ref={trigger} type="button" className={`context-usage-trigger${open ? ' is-open' : ''}${ratio !== null && ratio >= 80 ? ' is-high' : ''}`}
       aria-label="查看会话上下文" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled}
-      onMouseEnter={() => show()} onMouseLeave={scheduleClose} onFocus={() => { if (suppressFocus.current) suppressFocus.current = false; else show(); }}
+      onMouseEnter={scheduleOpen} onMouseLeave={scheduleClose} onFocus={event => { if (suppressFocus.current) suppressFocus.current = false; else if (event.currentTarget.matches(':focus-visible')) show(); }}
       onClick={() => { if (pinned) close(); else show(true); }}>
       <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><circle className="context-ring-track" cx="12" cy="12" r="8"/><circle className="context-ring-value" cx="12" cy="12" r="8" pathLength="100" strokeDasharray={`${ratio === null ? 0 : Math.min(100, ratio)} 100`}/></svg>
     </button>
@@ -96,7 +105,7 @@ export default function ContextUsage({ input, window: modelWindow, usage, lastCo
           {plan.note && <p className="context-notice">{plan.note}</p>}
           <div className="context-sections">{plan.sections.map(section => <section key={section.id}>
             <button type="button" aria-expanded={sections.has(section.id)} onClick={() => setSections(current => { const next = new Set(current); if (next.has(section.id)) next.delete(section.id); else next.add(section.id); return next; })}><span>{section.title}</span><small>约 {compactTokens(section.tokens)} Token</small><ChevronDown size={13}/></button>
-            {sections.has(section.id) && <div>{section.note && <p className="context-note">{section.note}</p>}<pre tabIndex={0}>{section.content || '本部分暂无内容'}</pre></div>}
+            {sections.has(section.id) && <div>{section.note && <p className="context-note">{section.note}</p>}<pre tabIndex={0}>{!hasDetails && loading ? '正在读取内容…' : section.content || '本部分暂无内容'}</pre></div>}
           </section>)}</div>
           <p className="context-note">发送时会按最新会话重新计算。媒体用量为保守估算，最终以模型返回为准。</p>
         </>}
