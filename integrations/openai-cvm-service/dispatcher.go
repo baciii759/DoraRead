@@ -21,10 +21,23 @@ func (s *Service) dispatcher() http.Handler {
 	transport.Proxy = nil
 	gateway.Transport = transport
 	gateway.FlushInterval = -1
+	gateway.ModifyResponse = s.augmentCatalog
 	gateway.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, requestError{502, "gateway_unavailable", "AI 网关暂时无法连接，请稍后重试。"})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && (r.URL.Path == "/api/chat" || r.URL.Path == "/api/tokens") {
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+			if err != nil {
+				writeError(w, requestError{413, "body_too_large", "请求过大。"})
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			if s.tryContextRequest(w, r, data) {
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
+		}
 		if r.Method != "POST" || r.URL.Path != "/api/chat" {
 			gateway.ServeHTTP(w, r)
 			return

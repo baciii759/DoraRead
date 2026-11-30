@@ -34,15 +34,24 @@ func validateAIInput(input *AIInput) error {
 		return fail(400, "请选择有效的提问范围")
 	}
 	if input.Question == "" || len(input.Question) > 12000 || (input.Scope != "none" && strings.TrimSpace(input.Anchor.Quote) == "") ||
-		len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 || len(input.History) > 8 {
+		len(input.Anchor.Quote) > 24000 || len(input.Anchor.Prefix) > 2000 || len(input.Anchor.Suffix) > 2000 {
 		return fail(400, "请选择一段文字，问题与选区请保持在允许长度内")
 	}
 	total := 0
 	for _, turn := range input.History {
 		total += len(turn.Question) + len(turn.Answer)
 	}
-	if total > 60000 {
+	if total > 2<<20 {
 		return fail(400, "历史问答过长，请开始新的提问")
+	}
+	if input.ContextMode != "" && input.ContextMode != "session" {
+		return fail(400, "上下文模式无效")
+	}
+	if len(input.PendingTurns) > 20 {
+		return fail(413, "待同步消息过多，请先同步会话")
+	}
+	if input.TurnID != "" && !hexLength(strings.ReplaceAll(input.TurnID, "-", ""), 16) {
+		return fail(400, "对话标识无效")
 	}
 	if input.PendingEdit != nil {
 		input.PendingEdit.Instruction = strings.TrimSpace(input.PendingEdit.Instruction)
@@ -89,6 +98,7 @@ func agentDocumentEditInput(input AIInput) DocumentEditInput {
 		history = append(history, SupplementTurn{Question: turn.Question, Answer: turn.Answer})
 	}
 	return DocumentEditInput{
+		ContextInput:    &input,
 		Path:            input.Path,
 		Version:         version,
 		Instruction:     instruction,
@@ -147,7 +157,22 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	trace := s.startAITrace("FolioReaderAgent", input.Question, input.SessionID)
+	unlock, lockErr := s.lockContextSession(&input)
+	if lockErr != nil {
+		aiError(w, lockErr)
+		return
+	}
+	defer unlock()
+	trace := s.traceInput(w, "FolioReaderAgent", input)
+	r = r.WithContext(withCallTrace(r.Context(), trace, nil, "answer", nil))
+	prepared, prepareErr := s.prepareAnswerContext(r.Context(), input, trace, false)
+	if prepareErr != nil {
+		trace.finish("", prepareErr)
+		aiError(w, prepareErr)
+		return
+	}
+	input = prepared.Input
+	input.prepared = prepared
 	action, err := s.decideAgentRoute(r.Context(), trace, input)
 	if err != nil {
 		trace.finish("", err)

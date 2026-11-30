@@ -22,15 +22,17 @@ import (
 )
 
 type Service struct {
-	config      Config
-	key         string
-	client      *http.Client
-	models      []string
-	slots       chan struct{}
-	active      atomic.Int32
-	cacheMu     sync.Mutex
-	transcripts map[string]string
-	cacheOrder  []string
+	compatibleClient *http.Client
+	gateway          *gatewaySettings
+	config           Config
+	key              string
+	client           *http.Client
+	models           []string
+	slots            chan struct{}
+	active           atomic.Int32
+	cacheMu          sync.Mutex
+	transcripts      map[string]string
+	cacheOrder       []string
 }
 
 var appVersion = "dev"
@@ -45,7 +47,17 @@ func newService(config Config, key string, client *http.Client) *Service {
 			seen[model] = true
 		}
 	}
-	return &Service{config: config, key: key, client: client, models: models, slots: make(chan struct{}, 2), transcripts: map[string]string{}}
+	direct := *client
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	if original, ok := transport.(*http.Transport); ok {
+		copy := original.Clone()
+		copy.Proxy = nil
+		direct.Transport = copy
+	}
+	return &Service{compatibleClient: &direct, config: config, key: key, client: client, models: models, slots: make(chan struct{}, 2), transcripts: map[string]string{}}
 }
 
 // Called before serving traffic. Catalog failures retain the configured choices.
@@ -110,24 +122,35 @@ func publicError(err error) requestError {
 	return requestError{502, "upstream_error", "与 OpenAI 的连接失败，请稍后重试。"}
 }
 func upstreamError(response *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	var payload struct {
 		Error struct {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
-	_ = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload)
+	_ = json.Unmarshal(raw, &payload)
+	public := requestError{response.StatusCode, "upstream_error", "模型供应商未能完成本次请求，请稍后重试。"}
+	messages := map[int]string{400: "OpenAI 无法处理这次输入，请检查模型、思考强度和附件。", 401: "OpenAI 未接受服务端的 API Key，请检查密钥。", 403: "当前项目或网络出口没有权限执行这次 OpenAI 调用。", 404: "当前项目无法访问所配置的 OpenAI 模型。", 413: "OpenAI 拒绝了过大的输入，请缩小附件。", 429: "OpenAI 达到调用限制，请稍后重试。"}
+	if message := messages[response.StatusCode]; message != "" {
+		public.Message = message
+	} else {
+		public.Status = 502
+	}
 	if payload.Error.Code == "insufficient_quota" {
-		return requestError{429, "insufficient_quota", "OpenAI 项目额度不足，请检查 API 账单和额度。"}
+		public = requestError{429, "insufficient_quota", "OpenAI 项目额度不足，请检查 API 账单和额度。"}
 	}
-	message := map[int]string{400: "OpenAI 无法处理这次输入，请检查模型、思考强度和附件。", 401: "OpenAI 未接受服务端的 API Key，请检查密钥。", 403: "当前项目或网络出口没有权限执行这次 OpenAI 调用。", 404: "当前项目无法访问所配置的 OpenAI 模型。", 413: "OpenAI 拒绝了过大的输入，请缩小附件。", 429: "OpenAI 达到调用限制，请稍后重试。"}[response.StatusCode]
-	if message == "" {
-		return requestError{502, "upstream_error", "与 OpenAI 的连接失败，请稍后重试。"}
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		value = string(raw)
 	}
-	return requestError{response.StatusCode, "upstream_error", message}
+	return &diagnosticError{Public: public, Details: map[string]any{"httpStatus": response.StatusCode, "requestId": response.Header.Get("X-Request-ID"), "response": value}}
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Header.Get("X-Folio-Diagnostics") == "1" {
+		w.Header().Set("X-Folio-Diagnostics", "1")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	host := r.Host
 	if split, _, err := net.SplitHostPort(host); err == nil {
@@ -138,7 +161,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/health" {
-		jsonResponse(w, 200, map[string]any{"status": "ok", "version": appVersion, "commit": buildCommit, "provider": "openai", "model": s.config.DefaultModel, "transcription_model": s.config.TranscriptionModel, "active_requests": s.active.Load()})
+		jsonResponse(w, 200, map[string]any{"status": "ok", "version": appVersion, "commit": buildCommit, "provider": "openai", "model": s.config.DefaultModel, "transcription_model": s.config.TranscriptionModel, "active_requests": s.active.Load(), "compatible_context": s.gateway != nil})
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/tokens" {
+		s.countTokens(w, r)
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/api/models" {
@@ -160,6 +187,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.active.Add(-1)
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
 	defer cancel()
+	ctx, preprocessing := preprocessingContext(ctx)
 	input, err := readInput(w, r)
 	if err != nil {
 		writeError(w, err)
@@ -178,10 +206,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	content, err := s.makeContent(ctx, input)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, withPrivateRequest(err, map[string]any{"preprocessing": preprocessing.Events}, time.Now().UTC()))
 		return
 	}
 	payload := map[string]any{"model": input.Model, "stream": true, "store": false, "input": []any{map[string]any{"role": "user", "content": content}}}
+	if input.MaxOutputTokens > 0 {
+		payload["max_output_tokens"] = input.MaxOutputTokens
+	}
 	if input.Instructions != "" {
 		payload["instructions"] = input.Instructions
 	}
@@ -196,14 +227,15 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	started := time.Now().UTC()
 	response, err := s.upstream(ctx, "POST", "/responses", "application/json", bytes.NewReader(body))
 	if err != nil {
-		writeError(w, err)
+		writeError(w, withPrivateRequest(err, payload, started))
 		return
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
-		writeError(w, upstreamError(response))
+		writeError(w, withPrivateRequest(upstreamError(response), payload, started))
 		return
 	}
 	if !strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
@@ -216,7 +248,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(200)
 	controller := http.NewResponseController(w)
 	_ = controller.Flush()
+	writeDiagnostic(w, "preprocessing", preprocessing.Events)
+	writeDiagnostic(w, "provider.request", map[string]any{"provider": "OpenAI", "request": payload, "startedAt": started, "requestId": response.Header.Get("X-Request-ID"), "httpStatus": response.StatusCode})
 	if err := relayResponse(ctx, w, response.Body, input.Model); err != nil && ctx.Err() == nil {
+		var diagnostic *diagnosticError
+		if errors.As(err, &diagnostic) {
+			writeDiagnostic(w, "provider.error", diagnostic.Details)
+		}
 		_ = writeEvent(w, "error", errorPayload(publicError(err)))
 	}
 }
@@ -226,7 +264,12 @@ func errorPayload(err requestError) map[string]any {
 }
 func writeError(w http.ResponseWriter, err error) {
 	public := publicError(err)
-	jsonResponse(w, public.Status, map[string]any{"error": errorPayload(public)})
+	payload := map[string]any{"error": errorPayload(public)}
+	var diagnostic *diagnosticError
+	if w.Header().Get("X-Folio-Diagnostics") == "1" && errors.As(err, &diagnostic) {
+		payload["diagnostics"] = diagnosticPayload(diagnostic.Details)
+	}
+	jsonResponse(w, public.Status, payload)
 }
 func writeEvent(w http.ResponseWriter, event string, value any) error {
 	data, err := json.Marshal(value)
@@ -253,6 +296,13 @@ type responseUsage struct {
 	OutputTokensDetails struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails  struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 }
 
 func (u responseUsage) payload() map[string]any {
@@ -271,9 +321,15 @@ func (u responseUsage) payload() map[string]any {
 	if cached == 0 {
 		cached = u.InputTokensDetails.CachedTokens
 	}
+	if cached == 0 {
+		cached = max(u.PromptCacheHitTokens, u.PromptTokensDetails.CachedTokens)
+	}
 	reasoning := u.ReasoningTokens
 	if reasoning == 0 {
 		reasoning = u.OutputTokensDetails.ReasoningTokens
+	}
+	if reasoning == 0 {
+		reasoning = u.CompletionTokensDetails.ReasoningTokens
 	}
 	if input == 0 && output == 0 && total == 0 && cached == 0 && reasoning == 0 {
 		return nil
@@ -324,6 +380,7 @@ func relayResponse(ctx context.Context, w http.ResponseWriter, body io.Reader, m
 		if json.Unmarshal([]byte(strings.Join(data, "\n")), &event) != nil {
 			return false, requestError{502, "invalid_stream", "OpenAI 返回了无法读取的流式事件。"}
 		}
+		rawEvent := strings.Join(data, "\n")
 		data = nil
 		dataSize = 0
 		switch event.Type {
@@ -342,11 +399,11 @@ func relayResponse(ctx context.Context, w http.ResponseWriter, body io.Reader, m
 			return true, writeEvent(w, "done", done)
 		case "response.failed", "error":
 			if event.Response.Error.Code == "insufficient_quota" || event.Error.Code == "insufficient_quota" || event.Code == "insufficient_quota" {
-				return false, requestError{429, "insufficient_quota", "OpenAI 项目额度不足，请检查 API 账单和额度。"}
+				return false, &diagnosticError{Public: requestError{429, "insufficient_quota", "OpenAI 项目额度不足，请检查 API 账单和额度。"}, Details: rawEvent}
 			}
-			return false, requestError{502, "upstream_error", "OpenAI 生成失败，已保留收到的内容。"}
+			return false, &diagnosticError{Public: requestError{502, "upstream_error", "OpenAI 生成失败，已保留收到的内容。"}, Details: rawEvent}
 		case "response.incomplete":
-			return false, requestError{502, "incomplete_response", "OpenAI 提前结束了回复，已保留收到的内容。"}
+			return false, &diagnosticError{Public: requestError{502, "incomplete_response", "OpenAI 提前结束了回复，已保留收到的内容。"}, Details: rawEvent}
 		}
 		return false, nil
 	}
@@ -409,13 +466,17 @@ func (s *Service) makeContent(ctx context.Context, input Input) ([]any, error) {
 	return content, nil
 }
 
-func (s *Service) transcribe(ctx context.Context, file File) (string, error) {
+func (s *Service) transcribe(ctx context.Context, file File) (result string, failure error) {
+	started := time.Now().UTC()
+	requestMeta := map[string]any{"operation": "audio.transcription", "model": s.config.TranscriptionModel, "filename": file.Name, "mime": file.MIME, "bytes": len(file.Data)}
+	defer func() { recordPreprocessing(ctx, requestMeta, map[string]any{"text": result}, started, failure) }()
 	hash := sha256.Sum256(file.Data)
 	cacheKey := s.config.TranscriptionModel + ":" + hex.EncodeToString(hash[:])
 	s.cacheMu.Lock()
 	text := s.transcripts[cacheKey]
 	s.cacheMu.Unlock()
 	if text != "" {
+		requestMeta["cacheHit"] = true
 		return text, nil
 	}
 	var body bytes.Buffer
@@ -443,13 +504,13 @@ func (s *Service) transcribe(ctx context.Context, file File) (string, error) {
 	if response.StatusCode != 200 {
 		return "", upstreamError(response)
 	}
-	var result struct {
+	var transcript struct {
 		Text string `json:"text"`
 	}
-	if err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result); err != nil {
+	if err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&transcript); err != nil {
 		return "", requestError{502, "invalid_transcript", "无法读取 OpenAI 语音转写结果。"}
 	}
-	text = strings.TrimSpace(result.Text)
+	text = strings.TrimSpace(transcript.Text)
 	if text == "" {
 		return "", requestError{422, "empty_transcript", "未识别到语音，请检查录音内容后重试。"}
 	}

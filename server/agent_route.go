@@ -98,7 +98,7 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 	}
 	span := trace.startSpan(doraeval.SpanTool, "route_question", input.Question)
 	if s.jev != nil {
-		decision, jevErr := s.jev.route(ctx, input, title)
+		decision, jevErr := s.jev.route(withCallTrace(ctx, trace, span, "route_jev", nil), input, title)
 		if jevErr == nil {
 			if span != nil && span.span != nil {
 				span.span.Provider = "edgeone"
@@ -152,7 +152,8 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 		}
 	}
 	instructions := s.promptFor(ctx, doraPromptRoute, nil)
-	response, err := s.ai.stream(ctx, input.Model, routePrompt, instructions, agentRouteFormat())
+	ctx = withContextOutput(withCallTrace(ctx, trace, span, "route", nil), 1024)
+	response, err := s.ai.streamMedia(ctx, input.Model, routePrompt, instructions, s.lightReasoningEffort(ctx, input.Model), agentRouteFormat(), nil)
 	if err != nil {
 		span.End("", err)
 		return "", err

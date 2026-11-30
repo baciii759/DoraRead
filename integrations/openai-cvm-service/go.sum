@@ -1,3 +1,5 @@
+github.com/baciii759/DoraEval/sdk/go v0.0.0-20261130053627-1b49c0ce1146 h1:ccYPG9qjHFnVtYPdsJX3Prn+XhiWaM3D8yL1VM0AQB8=
+github.com/baciii759/DoraEval/sdk/go v0.0.0-20261130053627-1b49c0ce1146/go.mod h1:GaQfNBUPnoFd9nExohaMi/kwhAXuPh0iNCBX4qfSCLU=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=

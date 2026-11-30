@@ -27,6 +27,7 @@ type SupplementInput struct {
 	TargetID          string           `json:"targetId"`
 	Anchor            AIAnchor         `json:"anchor"`
 	SessionID         string           `json:"sessionId"`
+	TurnID            string           `json:"turnId"`
 	ConversationScope string           `json:"conversationScope,omitempty"`
 	Stream            bool             `json:"stream"`
 }
@@ -557,12 +558,11 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(400, "请选择有效的整理范围"))
 		return
 	}
-	trace := s.startAITrace("FolioDocumentSupplement", input.Question, input.SessionID)
+	trace := s.traceInput(w, "FolioDocumentSupplement", AIInput{Path: input.Path, Version: input.Version, Question: input.Question, SessionID: input.SessionID, TurnID: input.TurnID})
 	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document and conversation", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
 	var source []byte
-	var storedTurns []ChatTurn
 	if err == nil && doc.Version != input.Version {
 		err = fail(409, "原文已更新，请关闭提问窗口后重新打开")
 	}
@@ -576,12 +576,16 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		var session ChatSession
 		session, err = s.resolveChatSession(doc.ID, input.SessionID)
 		if err == nil {
-			storedTurns, _, err = s.sessionTurns(doc.ID, session.ID, "")
+			input.SessionID = session.ID
 		}
 	}
 	s.mu.Unlock()
+	var fullHistory []contextTurn
+	if err == nil && input.SessionID != "" && input.ConversationScope == "conversation" {
+		fullHistory, err = s.contextHistory(&AIInput{Path: input.Path, SessionID: input.SessionID, ContextMode: "session"})
+	}
 	if err == nil {
-		documentSpan.End(fmt.Sprintf("%d bytes, %d stored turns", len(source), len(storedTurns)), nil)
+		documentSpan.End(fmt.Sprintf("%d bytes, %d stored turns", len(source), len(fullHistory)), nil)
 	} else {
 		documentSpan.End("", err)
 	}
@@ -605,14 +609,28 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sections := markdownOutline(source)
-	conversation := make([]SupplementTurn, 0, len(storedTurns)+len(input.History)+1)
+	conversation := make([]SupplementTurn, 0, len(input.History)+1)
 	if input.ConversationScope == "conversation" {
-		for _, turn := range storedTurns {
-			conversation = append(conversation, SupplementTurn{Question: turn.Question, Answer: turn.Answer})
-		}
 		conversation = append(conversation, input.History...)
 	}
 	history := supplementHistory(conversation, SupplementTurn{Question: input.Question, Answer: input.Answer})
+	if fullHistory != nil {
+		history = nil
+		for _, item := range fullHistory {
+			history = append(history, SupplementTurn{Question: item.Turn.Question, Answer: item.Turn.Answer})
+		}
+		focus := SupplementTurn{Question: input.Question, Answer: input.Answer}
+		found := false
+		for _, item := range history {
+			if item == focus {
+				found = true
+				break
+			}
+		}
+		if !found {
+			history = append(history, focus)
+		}
+	}
 	if input.Mode != "auto" {
 		_, found := findSection(sections, input.TargetID)
 		if !found && (input.Mode != "new" || input.TargetID != "root") {
@@ -634,7 +652,6 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(429, "已有提问正在生成，请稍后再试"))
 		return
 	}
-	data, _ := json.Marshal(Object{"documentContent": string(source), "outline": sections, "selectedPassage": input.Anchor, "conversation": history, "conversationScope": input.ConversationScope, "question": input.Question, "answer": input.Answer, "mode": input.Mode, "targetId": input.TargetID})
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	controller := http.NewResponseController(w)
@@ -660,8 +677,27 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	basePrompt := "请依据以下资料整理文档补充：\n" + string(data)
 	instructions := s.promptFor(r.Context(), doraPromptSupplement, trace) + "\n\n" + skills
+	contextTurns := []contextTurn{}
+	for index, item := range history {
+		id := fmt.Sprintf("supplement-%d", index)
+		if index < len(fullHistory) {
+			id = fullHistory[index].ID
+		}
+		contextTurns = append(contextTurns, contextTurn{ID: id, Turn: AITurn{Question: item.Question, Answer: item.Answer}})
+	}
+	render := func(turns []AITurn) string {
+		data, _ := json.Marshal(Object{"documentContent": string(source), "outline": sections, "selectedPassage": input.Anchor, "conversation": turns, "conversationScope": input.ConversationScope, "question": input.Question, "answer": input.Answer, "mode": input.Mode, "targetId": input.TargetID})
+		return "请依据以下资料整理文档补充：\n" + string(data)
+	}
+	budgetRequest := contextRequest{Input: AIInput{Path: input.Path, Model: input.Model, SessionID: input.SessionID}, History: contextTurns, Instructions: instructions, Format: supplementFormat(), Render: render}
+	ctx = withCallTrace(ctx, trace, nil, "supplement", nil)
+	plannedHistory, contextPlan, budgetErr := s.budgetContext(ctx, budgetRequest, false)
+	if budgetErr != nil {
+		failSupplement(budgetErr)
+		return
+	}
+	basePrompt := render(plannedHistory)
 	var preview Object
 	var previous string
 	var lastIssues []supplementValidationIssue
@@ -688,7 +724,14 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 			llmSpan.span.Model = input.Model
 			llmSpan.span.Provider = "openai-compatible"
 		}
-		response, err := s.ai.stream(ctx, input.Model, prompt, instructions, supplementFormat())
+		if estimateContextTokens(instructions+prompt)+128 > contextPlan.InputBudget {
+			err := fail(413, "补充修正内容超过当前模型窗口，请换用更大窗口的模型")
+			llmSpan.End("", err)
+			failSupplement(err)
+			return
+		}
+		callCtx := withCallTrace(ctx, trace, llmSpan, "supplement", contextPlan)
+		response, err := s.ai.stream(callCtx, input.Model, prompt, instructions, supplementFormat())
 		if err != nil {
 			llmSpan.End("", err)
 			failSupplement(err)

@@ -1,16 +1,17 @@
 import type { Anchor } from '../types';
+import { contextRequest, type ContextPlan, type ContextUsageData } from './context';
 
 export interface CommentCitation { threadId: string; messageId?: string; author: string; text: string }
 export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string }
 export interface ChatUsage {
-  inputTokens: number; cachedTokens: number;
+  inputTokens: number; cachedTokens?: number;
   outputTokens?: number; totalTokens?: number; reasoningTokens?: number;
 }
 export type AIScope = 'selection' | 'document' | 'none';
 export interface AIReference { anchor: Anchor; scope: AIScope; nonce: number; version: string; commentCitation?: CommentCitation }
 export interface AIContext { path: string; version: string; documentVersion?: string; anchor: Anchor; title: string; scope?: AIScope; initialQuestion?: string; initialModel?: string; initialReasoningEffort?: string; initialSkillIds?: string[]; sessionId?: string; isDefaultSession?: boolean; initialHistory?: AITurn[]; initialAttachments?: ChatAttachment[]; commentCitation?: CommentCitation }
 export interface AITurn { question: string; answer: string; attachmentIds?: string[] }
-export interface AIResult { question: string; answer: string; model: string; complete: boolean }
+export interface AIResult { turnId?: string; question: string; answer: string; model: string; complete: boolean }
 export interface ModelDetail {
   id: string; label: string; multimodal: boolean;
   context_window: number; context_label: string;
@@ -43,7 +44,7 @@ export function supplementConversation(turns: SupplementTurn[]): SupplementTurn[
 export interface SupplementPreview { path: string; version: string; content: string; fragment: string; action: 'new' | 'existing'; targetTitle: string; summary: string; renumbered: boolean }
 export interface SupplementRequest {
   path: string; version: string; anchor: Anchor; question: string; answer: string; history: SupplementTurn[];
-  sessionId?: string; conversationScope: 'turn' | 'conversation'; model: string; skillIds: string[]; mode: SupplementMode; targetId: string;
+  sessionId?: string; turnId?: string; conversationScope: 'turn' | 'conversation'; model: string; skillIds: string[]; mode: SupplementMode; targetId: string;
 }
 export type SupplementStreamEvent =
   | { type: 'stage'; text: string }
@@ -169,6 +170,8 @@ export interface AgentEditContext {
 }
 export type AgentTurnStreamEvent =
   | { type: 'route'; action: AgentRouteAction }
+  | { type: 'trace'; traceId: string }
+  | { type: 'context'; plan: ContextPlan }
   | { type: 'stage'; text: string }
   | { type: 'reasoning'; text: string }
   | { type: 'progress'; generated: number }
@@ -177,6 +180,7 @@ export interface AgentTurnRequest {
   context: AIContext; question: string; model: string; reasoningEffort: string; history: AITurn[];
   skillIds: string[]; attachmentIds: string[]; pendingEdit?: { instruction: string; summary: string };
   editContext?: AgentEditContext; editorDirty?: boolean;
+  turnId?: string; contextMode?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean;
 }
 export interface AgentTurnResult {
   action: AgentRouteAction; preview?: DocumentEditPreview; usage?: ChatUsage;
@@ -194,7 +198,7 @@ export function parseChatUsage(value: unknown): ChatUsage | undefined {
     : undefined;
   const inputTokens = usageCount(raw.input_tokens) ?? usageCount(raw.inputTokens) ?? usageCount(raw.prompt_tokens);
   const cachedTokens = usageCount(raw.cached_tokens) ?? usageCount(raw.cachedTokens) ?? usageCount(details?.cached_tokens);
-  if (inputTokens === undefined || cachedTokens === undefined) return undefined;
+  if (inputTokens === undefined) return undefined;
   const outputTokens = usageCount(raw.output_tokens) ?? usageCount(raw.outputTokens) ?? usageCount(raw.completion_tokens);
   const totalTokens = usageCount(raw.total_tokens) ?? usageCount(raw.totalTokens);
   const outputDetails = raw.output_tokens_details && typeof raw.output_tokens_details === 'object' && !Array.isArray(raw.output_tokens_details)
@@ -202,7 +206,7 @@ export function parseChatUsage(value: unknown): ChatUsage | undefined {
     : undefined;
   const reasoningTokens = usageCount(raw.reasoning_tokens) ?? usageCount(raw.reasoningTokens) ?? usageCount(outputDetails?.reasoning_tokens);
   return {
-    inputTokens, cachedTokens,
+    inputTokens, ...(cachedTokens === undefined ? {} : { cachedTokens }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
     ...(totalTokens === undefined ? {} : { totalTokens }),
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
@@ -214,25 +218,10 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
   const response = await fetch('/api/ai/agent', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
-    body: JSON.stringify({
-      path: context.path,
-      version: context.version,
-      documentVersion: context.documentVersion,
-      anchor: context.anchor,
-      question: input.question,
-      model: input.model,
-      reasoning_effort: input.reasoningEffort || undefined,
-      history: input.history,
-      editorDirty: input.editorDirty || undefined,
-      scope: context.scope || 'selection',
-      skillIds: input.skillIds,
-      sessionId: context.sessionId,
-      attachmentIds: input.attachmentIds,
-      commentCitation: context.commentCitation,
-      ...(input.pendingEdit ? { pendingEdit: input.pendingEdit } : {}),
-      ...(input.editContext ? { editContext: input.editContext } : {}),
-    }),
+    body: JSON.stringify(contextRequest(input)),
   });
+  const traceId = response.headers.get('X-Folio-Trace-ID');
+  if (traceId) onEvent({ type: 'trace', traceId });
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
     const value = await response.json().catch(() => ({}));
@@ -246,7 +235,8 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
     const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     if (!data) return;
     const value = JSON.parse(data);
-    if (event === 'route') {
+    if (event === 'context') { onEvent({ type: 'context', plan: value as ContextPlan }); }
+    else if (event === 'route') {
       if (value.action !== 'answer' && value.action !== 'edit') throw new Error('Agent 返回了无效操作，请重新发送');
       const nextAction: AgentRouteAction = value.action;
       action = nextAction;
@@ -288,18 +278,19 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
 export interface ChatTurn {
   id: string; context: AIContext; question: string; answer: string; model: string; skillIds: string[];
   status: 'generating' | 'done' | 'stopped' | 'error'; createdAt: number; synced?: boolean;
-  sessionId?: string; attachments?: ChatAttachment[]; reasoning?: string; usage?: ChatUsage;
+  sessionId?: string; attachments?: ChatAttachment[]; reasoning?: string; usage?: ChatUsage; traceId?: string; contextUsage?: ContextUsageData;
 }
 export interface ChatSession { id: string; documentPath: string; documentName: string; title: string; preview: string; createdAt: number; updatedAt: number; version: number; turnCount: number; archived: boolean; isDefault: boolean }
 export interface SessionPage { sessions: ChatSession[]; defaultSession: ChatSession; hasMore: boolean }
 export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: number; session: ChatSession }
 
-export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = []): Promise<ChatUsage | undefined> {
+export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = [], options: { turnId?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean; onTrace?: (traceId: string) => void; onContext?: (plan: ContextPlan) => void } = {}): Promise<ChatUsage | undefined> {
   const response = await fetch('/api/ai/ask', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
-    body: JSON.stringify({ path: context.path, version: context.version, anchor: context.anchor, question, model, reasoning_effort: reasoningEffort || undefined, history, scope: context.scope || 'selection', skillIds, sessionId: context.sessionId, attachmentIds, commentCitation: context.commentCitation }),
+    body: JSON.stringify(contextRequest({ context, question, model, reasoningEffort, history, skillIds, attachmentIds, turnId: options.turnId, pendingTurns: options.pendingTurns, truncateHistory: options.truncateHistory })),
   });
+  const traceId = response.headers.get('X-Folio-Trace-ID'); if (traceId) options.onTrace?.(traceId);
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
     const error = await response.json().catch(() => ({})); throw new Error(error.error || '暂时无法完成提问');
@@ -312,7 +303,8 @@ export async function streamAnswer(context: AIContext, question: string, model: 
     const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     if (!data) return;
     const value = JSON.parse(data);
-    if (event === 'delta' && typeof value.text === 'string') onDelta(value.text);
+    if (event === 'context') options.onContext?.(value as ContextPlan);
+    else if (event === 'delta' && typeof value.text === 'string') onDelta(value.text);
     else if (event === 'reasoning' && typeof value.text === 'string') onReasoning?.(value.text);
     else if (event === 'done') {
       completed = true;

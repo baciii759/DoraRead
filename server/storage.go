@@ -88,6 +88,10 @@ PRAGMA user_version = 1;
 	if err != nil {
 		return fail(err)
 	}
+	if err := migrateContextSummaries(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := migrateChatSessions(db); err != nil {
 		return fail(err)
 	}
