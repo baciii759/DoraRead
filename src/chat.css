@@ -221,13 +221,30 @@ body.panel-resizing * { cursor: col-resize !important; }
 .chat-attach-icon:hover:not(:disabled) { background: var(--surface-hover); color: var(--accent); }
 .chat-skill-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; border-radius: 7px; color: var(--secondary); font-size: 10px; }
 .chat-skill-toggle:hover, .chat-skill-toggle.is-open { background: var(--surface-hover); color: var(--accent); }
-.chat-skill-toggle > span { color: var(--accent); }
-.skill-menu { width: 220px; padding: 6px; }
-.skill-menu-list { display: flex; flex-direction: column; max-height: 220px; overflow: auto; }
-.skill-menu-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; color: var(--secondary); font-size: 11px; cursor: pointer; }
-.skill-menu-item:hover { color: var(--accent); background: var(--surface-hover); }
-.skill-menu-item input { accent-color: var(--accent); }
-.skill-menu-manage { display: flex; align-items: center; gap: 5px; width: 100%; margin-top: 4px; padding: 8px; border-top: 1px solid var(--line); color: var(--accent); font-size: 10px; }
+.chat-skill-toggle > span { min-width: 15px; padding: 0 4px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 9px; line-height: 1.6; text-align: center; }
+.chat-skill-toggle > svg:last-child { color: var(--muted); }
+.skill-menu { display: flex; flex-direction: column; width: 280px; padding: 6px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); color: var(--text); }
+.skill-menu-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 9px 9px; color: var(--secondary); font-size: 10px; }
+.skill-menu-header > small { color: var(--muted); font-size: 9px; font-variant-numeric: tabular-nums; }
+.skill-menu-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+.skill-menu-item { display: flex; flex: none; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 8px 9px; border-radius: 7px; color: var(--strong); text-align: left; }
+.skill-menu-item.is-selected, .skill-menu-item:hover:not(:disabled) { background: var(--surface-hover); }
+.skill-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface-hover); }
+.skill-menu-item:disabled { opacity: .45; cursor: not-allowed; }
+.skill-menu-icon { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--paper); color: var(--muted); }
+.skill-menu-item.is-selected .skill-menu-icon { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+.skill-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.skill-menu-check { display: grid; flex: none; place-items: center; width: 18px; margin-left: auto; color: var(--accent); }
+.skill-menu-empty { padding: 18px 9px; color: var(--muted); font-size: 11px; text-align: center; }
+.skill-menu-footer { flex: none; margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line-soft); }
+.skill-menu-manage { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 8px 9px; border-radius: 7px; color: var(--secondary); font-size: 11px; text-align: left; }
+.skill-menu-manage > svg { flex: none; color: var(--muted); }
+.skill-menu-manage > svg:last-child { margin-left: auto; }
+.skill-menu-manage:hover:not(:disabled) { background: var(--surface-hover); color: var(--accent); }
 @media (max-width: 900px) {
   [data-platform="web"] .chat-attach-icon, [data-platform="web"] .chat-skill-toggle { min-width: 40px; min-height: 40px; font-size: 13px; }
+  [data-platform="web"] .skill-menu-item, [data-platform="web"] .skill-menu-manage { min-height: 44px; }
+  [data-platform="web"] .skill-menu-name, [data-platform="web"] .skill-menu-manage { font-size: 15px; }
+  [data-platform="web"] .skill-menu-header { font-size: 12px; }
+  [data-platform="web"] .skill-menu-header > small { font-size: 11px; }
 }
