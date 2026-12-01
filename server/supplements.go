@@ -558,7 +558,19 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(400, "请选择有效的整理范围"))
 		return
 	}
-	trace := s.traceInput(w, "FolioDocumentSupplement", AIInput{Path: input.Path, Version: input.Version, Question: input.Question, SessionID: input.SessionID, TurnID: input.TurnID})
+	s.reportSupplement(w, r, input)
+}
+
+func supplementAttemptText(message string, attempt int) string {
+	return fmt.Sprintf("%s（%d/%d）", message, attempt, maxSupplementAttempts)
+}
+
+func (s *Server) generateSupplement(ctx context.Context, input SupplementInput, trace *aiTrace, process *supplementProcess) (Object, error) {
+	message := "准备读取文档全文与会话记录"
+	if input.ConversationScope == "turn" {
+		message = "准备读取文档全文与当前轮问答"
+	}
+	process.event("preparing", message, nil)
 	documentSpan := trace.startSpan(doraeval.SpanRetriever, "read document and conversation", input.Path)
 	s.mu.Lock()
 	doc, err := s.document(input.Path)
@@ -590,23 +602,17 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		documentSpan.End("", err)
 	}
 	if err != nil {
-		trace.finish("", err)
-		aiError(w, err)
-		return
+		return nil, err
 	}
 	skillSpan := trace.startSpan(doraeval.SpanRetriever, "load selected skills", strings.Join(input.SkillIDs, ","))
-	skills, err := s.skillInstructions(r.Context(), input.SkillIDs)
+	skills, err := s.skillInstructions(ctx, input.SkillIDs)
 	if err != nil {
 		skillSpan.End("", err)
-		trace.finish("", err)
-		aiError(w, err)
-		return
+		return nil, err
 	}
 	skillSpan.End(fmt.Sprintf("%d bytes", len(skills)), nil)
 	if len(source) > maxAIContextBytes {
-		trace.finish("", fail(413, "文档超过 512 KB，暂不能整理全文补充"))
-		aiError(w, fail(413, "文档超过 512 KB，暂不能整理全文补充"))
-		return
+		return nil, fail(413, "文档超过 512 KB，暂不能整理全文补充")
 	}
 	sections := markdownOutline(source)
 	conversation := make([]SupplementTurn, 0, len(input.History)+1)
@@ -634,50 +640,31 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	if input.Mode != "auto" {
 		_, found := findSection(sections, input.TargetID)
 		if !found && (input.Mode != "new" || input.TargetID != "root") {
-			trace.finish("", fail(400, "请选择有效的补充章节"))
-			aiError(w, fail(400, "请选择有效的补充章节"))
-			return
+			return nil, fail(400, "请选择有效的补充章节")
 		}
 	}
-	if err := s.checkAIModel(r.Context(), input.Model, ""); err != nil {
-		trace.finish("", err)
-		aiError(w, err)
-		return
+	if err := s.checkAIModel(ctx, input.Model, ""); err != nil {
+		return nil, err
 	}
 	select {
 	case s.ai.slots <- struct{}{}:
 		defer func() { <-s.ai.slots }()
 	default:
-		trace.finish("", fail(429, "已有提问正在生成，请稍后再试"))
-		aiError(w, fail(429, "已有提问正在生成，请稍后再试"))
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
-	defer cancel()
-	controller := http.NewResponseController(w)
-	_ = controller.SetWriteDeadline(time.Now().Add(310 * time.Second))
-	send := func(event string, value any) error {
-		return supplementEvent(w, controller, event, value)
-	}
-	failSupplement := func(err error) {
-		trace.finish("", err)
-		if !input.Stream {
-			aiError(w, err)
-			return
-		}
-		_, message := aiErrorDetails(err)
-		_ = send("error", Object{"message": message})
+		return nil, fail(429, "已有提问正在生成，请稍后再试")
 	}
 	if input.Stream {
+		w := process.w
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store, no-transform")
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
-		if err := send("stage", Object{"text": fmt.Sprintf("已读取 %d 个章节和 %d 轮会话，正在连接模型", len(sections), len(history))}); err != nil {
-			return
-		}
+		process.streaming = true
 	}
-	instructions := s.promptFor(r.Context(), doraPromptSupplement, trace) + "\n\n" + skills
+	message = fmt.Sprintf("已读取 %d 个章节和 %d 轮会话，正在连接模型", len(sections), len(history))
+	if err := process.stage("loaded", message, Object{"sections": len(sections), "turns": len(history), "documentBytes": len(source)}); err != nil {
+		return nil, err
+	}
+	instructions := s.promptFor(ctx, doraPromptSupplement, trace) + "\n\n" + skills
 	contextTurns := []contextTurn{}
 	for index, item := range history {
 		id := fmt.Sprintf("supplement-%d", index)
@@ -694,26 +681,25 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	ctx = withCallTrace(ctx, trace, nil, "supplement", nil)
 	plannedHistory, contextPlan, budgetErr := s.budgetContext(ctx, budgetRequest, false)
 	if budgetErr != nil {
-		failSupplement(budgetErr)
-		return
+		return nil, budgetErr
 	}
+	process.event("context_ready", "模型上下文已准备", Object{"includedTurns": len(contextPlan.IncludedIDs), "excludedTurns": len(contextPlan.ExcludedIDs), "hasSummary": contextPlan.Summary != nil})
 	basePrompt := render(plannedHistory)
 	var preview Object
 	var previous string
 	var lastIssues []supplementValidationIssue
 	for attempt := 1; attempt <= maxSupplementAttempts; attempt++ {
-		if ctx.Err() != nil {
-			failSupplement(fail(504, "补充整理超时，请缩小本次范围后重试"))
-			return
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if input.Stream {
-			message := fmt.Sprintf("模型正在生成补充内容（%d/%d）", attempt, maxSupplementAttempts)
-			if attempt > 1 {
-				message = fmt.Sprintf("内容结构需要调整，正在自动修正（%d/%d）", attempt, maxSupplementAttempts)
-			}
-			if err := send("stage", Object{"text": message}); err != nil {
-				return
-			}
+		process.attempt, process.generated, process.lastRecorded = attempt, 0, 0
+		process.lastProgress = time.Time{}
+		label := "模型正在生成补充内容"
+		if attempt > 1 {
+			label = "内容结构需要调整，正在自动修正"
+		}
+		if err := process.stage("generating", supplementAttemptText(label, attempt), nil); err != nil {
+			return nil, err
 		}
 		prompt := basePrompt
 		if attempt > 1 {
@@ -721,62 +707,38 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 		}
 		llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prompt)
 		if llmSpan != nil && llmSpan.span != nil {
+			llmSpan.span.Attributes["supplement.attempt"] = attempt
 			llmSpan.span.Model = input.Model
 			llmSpan.span.Provider = "openai-compatible"
 		}
 		if estimateContextTokens(instructions+prompt)+128 > contextPlan.InputBudget {
 			err := fail(413, "补充修正内容超过当前模型窗口，请换用更大窗口的模型")
 			llmSpan.End("", err)
-			failSupplement(err)
-			return
+			return nil, err
 		}
 		callCtx := withCallTrace(ctx, trace, llmSpan, "supplement", contextPlan)
 		response, err := s.ai.stream(callCtx, input.Model, prompt, instructions, supplementFormat())
 		if err != nil {
 			llmSpan.End("", err)
-			failSupplement(err)
-			return
-		}
-		lastProgress, contentStarted := time.Time{}, false
-		var observe supplementObserver
-		if input.Stream {
-			observe = func(progress supplementProgress) error {
-				if progress.Event == "done" {
-					return nil
-				}
-				if progress.Event == "reasoning" {
-					return send("reasoning", Object{"text": progress.Text})
-				}
-				if !contentStarted {
-					contentStarted = true
-					if err := send("stage", Object{"text": fmt.Sprintf("正在接收模型输出（%d/%d）", attempt, maxSupplementAttempts)}); err != nil {
-						return err
-					}
-				}
-				if time.Since(lastProgress) < 120*time.Millisecond {
-					return nil
-				}
-				lastProgress = time.Now()
-				return send("progress", Object{"generated": progress.Generated})
-			}
+			return nil, err
 		}
 		var captured captureObserver
 		combinedObserve := func(progress supplementProgress) error {
 			_ = captured.Observe(progress)
-			if observe != nil {
-				return observe(progress)
-			}
-			return nil
+			return process.observe(progress)
 		}
 		result, collectErr := collectAIJSONObserved(response.Body, combinedObserve)
 		_ = response.Body.Close()
 		captured.apply(llmSpan)
 		llmSpan.End(captured.output.String(), collectErr)
 		if collectErr != nil {
-			if ctx.Err() != nil {
-				failSupplement(fail(504, "补充整理超时，请缩小本次范围后重试"))
-				return
+			if process.writeErr != nil {
+				return nil, process.writeErr
 			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			process.event("incomplete", "模型输出未完成", Object{"error": collectErr.Error()})
 			code, _ := aiErrorDetails(collectErr)
 			field, message := "json", "上一轮输出未形成完整 JSON 对象，请重新生成完整内容"
 			if code == 413 {
@@ -785,8 +747,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 			previous = ""
 			lastIssues = []supplementValidationIssue{{Field: field, Message: message}}
 			if attempt == maxSupplementAttempts {
-				failSupplement(fail(422, "AI 多次未能生成完整的补充内容，请重试或缩小补充范围"))
-				return
+				return nil, fail(422, "AI 多次未能生成完整的补充内容，请重试或缩小补充范围")
 			}
 			continue
 		}
@@ -795,29 +756,25 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 			plan, issues = validateSupplementPlan(sections, input, plan)
 		}
 		if len(issues) > 0 {
+			process.event("invalid", "补充内容未通过校验", Object{"issues": issues})
 			previous = string(result)
 			lastIssues = issues
 			if attempt == maxSupplementAttempts {
-				failSupplement(fail(422, "AI 多次未通过字段与内容校验，请重试或缩小补充范围"))
-				return
+				return nil, fail(422, "AI 多次未通过字段与内容校验，请重试或缩小补充范围")
 			}
 			continue
 		}
-		if input.Stream {
-			if err := send("stage", Object{"text": "内容已通过字段与结构校验，正在生成补充预览"}); err != nil {
-				return
-			}
+		if err := process.stage("validated", "内容已通过字段与结构校验，正在生成补充预览", nil); err != nil {
+			return nil, err
 		}
 		preview, err = integrateSupplement(source, sections, input, plan)
 		if err != nil {
-			failSupplement(err)
-			return
+			return nil, err
 		}
 		break
 	}
 	if preview == nil {
-		failSupplement(fail(422, "AI 未生成可保存的补充内容，请重试"))
-		return
+		return nil, fail(422, "AI 未生成可保存的补充内容，请重试")
 	}
 	s.mu.Lock()
 	current, err := s.document(input.Path)
@@ -826,17 +783,7 @@ func (s *Server) serveSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		failSupplement(err)
-		return
+		return nil, err
 	}
-	if ctx.Err() != nil {
-		return
-	}
-	if input.Stream {
-		_ = send("done", preview)
-		trace.finish(fmt.Sprint(preview["summary"]), nil)
-		return
-	}
-	trace.finish(fmt.Sprint(preview["summary"]), nil)
-	jsonResponse(w, 200, preview)
+	return preview, nil
 }
