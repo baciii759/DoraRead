@@ -199,39 +199,42 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 			return nil, budgetErr
 		}
 		prompt := render(history)
-		span := trace.startSpan(doraeval.SpanLLM, "plan MCP tool call", prompt)
-		callCtx := withContextOutput(withCallTrace(ctx, trace, span, "mcp_plan", plan), 2048)
-		response, callErr := s.ai.streamMedia(callCtx, prepared.Input.Model, prompt, instructions, s.lightReasoningEffort(ctx, prepared.Input.Model), mcpDecisionFormat(), prepared.Files)
-		if callErr != nil {
-			span.End("", callErr)
-			return nil, callErr
-		}
-		raw, callErr := collectAIJSONLimited(response.Body, nil, 24000)
-		_ = response.Body.Close()
 		var decision mcpDecision
-		if callErr == nil {
-			callErr = decodeSingleJSON(raw, &decision)
+		var chosen *mcpBoundTool
+		var arguments Object
+		callCtx := withContextOutput(withCallTrace(ctx, trace, nil, "mcp_plan", plan), 2048)
+		err = s.checkedOutput(callCtx, structuredRequest{name: "plan MCP tool call", model: prepared.Input.Model, prompt: prompt, instructions: instructions, reasoning: s.lightReasoningEffort(ctx, prepared.Input.Model), format: mcpDecisionFormat(), files: prepared.Files, maxBytes: 24000}, func(raw []byte) error {
+			decision = mcpDecision{}
+			chosen = nil
+			arguments = nil
+			if err := decodeSingleJSON(raw, &decision); err != nil {
+				return err
+			}
+			if len(decision.Arguments) > 32000 || json.Unmarshal([]byte(decision.Arguments), &arguments) != nil || arguments == nil {
+				return fmt.Errorf("arguments 必须编码一个 JSON 对象")
+			}
+			if decision.Action == "finish" {
+				if decision.Tool != "" || len(arguments) != 0 {
+					return fmt.Errorf("finish 必须使用空 tool 和空参数对象")
+				}
+				return nil
+			}
+			for i := range bindings {
+				if bindings[i].Key == decision.Tool {
+					chosen = &bindings[i]
+					break
+				}
+			}
+			if chosen == nil {
+				return fmt.Errorf("tool 必须使用本次目录中已授权的精确 key")
+			}
+			return validateJSONSchema([]byte(decision.Arguments), chosen.InputSchema)
+		})
+		if err != nil {
+			return nil, err
 		}
-		if callErr != nil {
-			span.End(string(raw), callErr)
-			return nil, fail(502, "模型未能生成有效 MCP 工具计划，请重试")
-		}
-		span.End(string(raw), nil)
 		if decision.Action == "finish" {
 			break
-		}
-		if decision.Action != "call" || len(decision.Arguments) > 32000 {
-			return nil, fail(502, "MCP 工具计划无效")
-		}
-		var chosen *mcpBoundTool
-		for i := range bindings {
-			if bindings[i].Key == decision.Tool {
-				chosen = &bindings[i]
-				break
-			}
-		}
-		if chosen == nil {
-			return nil, fail(502, "模型选择了未授权的 MCP 工具")
 		}
 		// A configuration can be disabled, edited or deleted during model planning.
 		current, currentErr := s.selectedMCP(ctx, []string{chosen.serverID})
@@ -242,10 +245,6 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 			if source.ID == chosen.serverID && source.Version != current[0].Version {
 				return nil, fail(409, "MCP 配置已修改，请重新发送")
 			}
-		}
-		var arguments Object
-		if json.Unmarshal([]byte(decision.Arguments), &arguments) != nil || arguments == nil {
-			return nil, fail(502, "MCP 工具参数不是有效 JSON 对象")
 		}
 		fingerprint := chosen.Key + ":" + decision.Arguments
 		if seen[fingerprint] {

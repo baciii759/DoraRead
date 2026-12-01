@@ -230,7 +230,7 @@ func collectAIJSONLimited(reader io.Reader, observe supplementObserver, maxOutpu
 				return nil, err
 			}
 			if done {
-				return extractJSONValue(output.String()), nil
+				return []byte(strings.TrimSpace(output.String())), nil
 			}
 			event = ""
 			data.Reset()
@@ -255,16 +255,6 @@ func supplementEvent(w http.ResponseWriter, controller *http.ResponseController,
 		return err
 	}
 	return controller.Flush()
-}
-
-// Models sometimes wrap structured output in Markdown fences or add a short preamble
-// even when a JSON schema is requested. Keep only the JSON object.
-func extractJSONValue(value string) []byte {
-	trimmed := strings.TrimSpace(value)
-	if start, end := strings.IndexByte(trimmed, '{'), strings.LastIndexByte(trimmed, '}'); start >= 0 && end > start {
-		return []byte(trimmed[start : end+1])
-	}
-	return []byte(trimmed)
 }
 
 func findSection(sections []OutlineSection, id string) (OutlineSection, bool) {
