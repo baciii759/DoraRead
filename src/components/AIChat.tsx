@@ -223,12 +223,13 @@ function ChatConversation(props: ConversationProps) {
       setLoading(false);
     });
   }, [props.active, props.skillsRevision]);
+  const [mcpRefresh, setMCPRefresh] = useState(0);
   useEffect(() => {
     if (!props.active) return;
     let active = true;
     void mcpServers().then(value => { if (!active) return; setMCPList(value.servers); setMCPIds(current => current === undefined ? value.servers.filter(item => item.enabled && item.default).slice(0, 8).map(item => item.id) : current.filter(id => value.servers.some(item => item.id === id && item.enabled))); }).catch(error => {if(active)setError(error.message);});
     return () => {active = false;};
-  }, [props.active, props.mcpRevision]);
+  }, [props.active, props.mcpRevision, mcpRefresh]);
   useEffect(() => {
     if (!props.active) return;
     void loadHistory();
@@ -436,7 +437,7 @@ function ChatConversation(props: ConversationProps) {
           <button type="button" className="chat-attach-button chat-attach-icon" aria-label="添加附件" title="添加附件" disabled={uploading || loading || !loaded || attachments.length>=8} onClick={() => attachRef.current?.click()}>{uploading ? <Loader2 size={14} className="spin"/> : <Paperclip size={14}/>}<span className="visually-hidden">添加附件</span></button>
           <input ref={attachRef} type="file" hidden accept={chatFileAccept} multiple onChange={event => { const files = [...event.target.files || []]; event.target.value = ''; void addFiles(files); }}/>
           <div className="chat-model-inline"><ContextUsage input={previewInput} window={selectedDetail?.context_window} usage={lastMeasured?.usage} lastContext={lastMeasured?.contextUsage} generating={generating || !!routingTurn} disabled={loading || !loaded || !catalog?.available} truncate={truncateHistory} onTruncate={setTruncateHistory}/><ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/></div>
-          <div className="chat-input-toolbar-end"><MCPPicker servers={mcpList} selected={mcpIds || []} onChange={setMCPIds} onManage={props.onManageMCP} disabled={loading || !loaded}/>
+          <div className="chat-input-toolbar-end"><MCPPicker onOpen={() => setMCPRefresh(value => value + 1)} servers={mcpList} selected={mcpIds || []} onChange={setMCPIds} onManage={props.onManageMCP} disabled={loading || !loaded}/>
             <button ref={skillTriggerRef} type="button" className={`chat-skill-toggle${skillMenuOpen ? ' is-open' : ''}`} aria-label="选择 Skill" aria-haspopup="menu" aria-expanded={skillMenuOpen} onClick={() => setSkillMenuOpen(value => !value)}><Sparkles size={12}/>Skill <span>{skillIds?.length || 0}</span><ChevronDown size={11}/></button>
             <label className="chat-scope-inline"><StyledSelect aria-label="对话参考范围" value={scope} disabled={loading || !loaded} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
             <div className="chat-input-buttons">{(routingTurn || generating) && <button type="button" className="subtle-button" aria-label={routingTurn ? '停止判断' : '停止生成'} title={routingTurn ? '停止判断' : '停止生成'} onClick={() => controller.current?.abort()}><Square size={14}/></button>}<button type="submit" className="primary-button compact" aria-label="发送" title={routingTurn || generating ? '加入队列，当前回答结束后发送' : '发送'} disabled={(!question.trim()&&!attachments.length) || uploading || loading || !loaded || !catalog?.available}><Send size={14}/></button></div>

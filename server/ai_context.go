@@ -521,7 +521,7 @@ func (s *Server) prepareAnswerContext(ctx context.Context, input AIInput, trace 
 	instructions := s.promptFor(ctx, doraPromptReader, trace) + skills
 	var mcpInfo string
 	if len(input.MCPIDs) > 0 {
-		mcpInfo, err = s.mcpPreview(input.MCPIDs)
+		mcpInfo, err = s.mcpPreview(ctx, input.MCPIDs)
 		if err != nil {
 			return nil, err
 		}

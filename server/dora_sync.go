@@ -6,8 +6,9 @@ import (
 )
 
 type doraSyncResult struct {
-	Prompts int
-	Skills  int
+	MCPServers int
+	Prompts    int
+	Skills     int
 }
 
 // syncDoraAssets is an explicit one-way bootstrap command, not startup
@@ -70,5 +71,6 @@ func (s *Server) syncDoraAssets(ctx context.Context) (doraSyncResult, error) {
 		remoteNames[name] = true
 		result.Skills++
 	}
-	return result, nil
+	result.MCPServers, err = s.importLocalMCPs(ctx)
+	return result, err
 }

@@ -77,6 +77,7 @@ type Account struct {
 }
 type Server struct {
 	contextPolicy        *ContextPolicy
+	mcpRegistryMu        sync.Mutex
 	contextMu            sync.Mutex
 	contextActive        map[string]bool
 	mu                   sync.Mutex
@@ -1265,7 +1266,7 @@ func main() {
 	examples := flag.String("examples", "../examples", "Bundled examples")
 	initialize := flag.Bool("init", false, "Read owner JSON from stdin")
 	migrateStorage := flag.Bool("migrate-storage", false, "Migrate document storage to SQLite and exit without serving requests")
-	syncDora := flag.Bool("sync-doraeval", false, "Create missing DoraEval prompts and migrate local Skills, then exit")
+	syncDora := flag.Bool("sync-doraeval", false, "Create missing DoraEval prompts and migrate local Skills and MCP servers, then exit")
 	flag.Parse()
 	if *initialize {
 		var v struct {
@@ -1291,7 +1292,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Printf("DoraEval sync complete: %d prompt(s), %d skill(s)\n", result.Prompts, result.Skills)
+		fmt.Printf("DoraEval sync complete: %d prompt(s), %d skill(s), %d MCP server(s)\n", result.Prompts, result.Skills, result.MCPServers)
 		return
 	}
 	if *migrateStorage {

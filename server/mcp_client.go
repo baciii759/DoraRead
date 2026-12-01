@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -41,11 +42,14 @@ type MCPToolDescription struct {
 }
 type mcpStoredConnection struct {
 	MCPConnection
-	Headers map[string]string
+	Headers   map[string]string
+	Tools     []MCPToolDescription
+	CheckedAt int64
 }
 
 func migrateMCPConnections(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS ai_mcp_servers(id TEXT PRIMARY KEY,metadata TEXT NOT NULL,secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_mcp_registry_imports(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS ai_mcp_tool_catalog(server_id TEXT PRIMARY KEY,config_version TEXT NOT NULL,catalog TEXT NOT NULL,checked_at INTEGER NOT NULL);`)
 	return err
 }
@@ -105,7 +109,7 @@ func (s *Server) mcpConnection(id string) (mcpStoredConnection, error) {
 	result.Headers = headers
 	return result, err
 }
-func (s *Server) mcpConnectionViews() ([]Object, error) {
+func (s *Server) localMCPs() ([]mcpStoredConnection, error) {
 	rows, err := s.db.Query("SELECT metadata,secret FROM ai_mcp_servers ORDER BY id")
 	if err != nil {
 		return nil, err
@@ -132,23 +136,24 @@ func (s *Server) mcpConnectionViews() ([]Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := []Object{}
-	for _, item := range configs {
-		raw, _ := json.Marshal(item.MCPConnection)
-		view := Object{}
-		_ = json.Unmarshal(raw, &view)
-		names := []string{}
-		for name := range item.Headers {
-			names = append(names, name)
-		}
-		view["headerNames"] = names
-		view["hasHeaders"] = len(names) > 0
-		catalog, checked := s.cachedMCPTools(item.MCPConnection)
-		view["tools"] = catalog
-		view["checkedAt"] = checked
-		result = append(result, view)
+	for i := range configs {
+		configs[i].Tools, configs[i].CheckedAt = s.cachedMCPTools(configs[i].MCPConnection)
 	}
-	return result, nil
+	return configs, nil
+}
+
+func mcpView(item mcpStoredConnection) Object {
+	raw, _ := json.Marshal(item.MCPConnection)
+	view := Object{}
+	_ = json.Unmarshal(raw, &view)
+	names := []string{}
+	for name := range item.Headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	view["headerNames"], view["hasHeaders"] = names, len(names) > 0
+	view["tools"], view["checkedAt"] = item.Tools, item.CheckedAt
+	return view
 }
 func (s *Server) cachedMCPTools(config MCPConnection) ([]MCPToolDescription, int64) {
 	var raw string
@@ -210,9 +215,7 @@ func (s *Server) serveMCPConnections(w http.ResponseWriter, r *http.Request) {
 			aiError(w, fail(405, "请求方法不支持"))
 			return
 		}
-		s.mu.Lock()
-		config, err := s.mcpConnection(id)
-		s.mu.Unlock()
+		config, err := s.resolveMCP(r.Context(), id)
 		if err != nil {
 			aiError(w, err)
 			return
@@ -235,10 +238,16 @@ func (s *Server) serveMCPConnections(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, Object{"tools": tools, "connected": true})
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if len(parts) > 1 {
+		aiError(w, fail(404, "MCP 接口不存在"))
+		return
+	}
 	if id == "" && r.Method == "GET" {
-		items, err := s.mcpConnectionViews()
+		configs, err := s.listMCPs(r.Context())
+		items := make([]Object, 0, len(configs))
+		for _, config := range configs {
+			items = append(items, mcpView(config))
+		}
 		if err != nil {
 			aiError(w, err)
 			return
@@ -258,6 +267,17 @@ func (s *Server) serveMCPConnections(w http.ResponseWriter, r *http.Request) {
 		aiError(w, fail(400, "MCP 配置无效或过长"))
 		return
 	}
+	if s.dora != nil {
+		view, err := s.changeHostedMCP(r.Context(), r.Method, id, input.MCPConnection, input.Headers)
+		if err != nil {
+			aiError(w, err)
+			return
+		}
+		jsonResponse(w, 200, view)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	headers := map[string]string{}
 	if id != "" {
 		current, err := s.mcpConnection(id)
@@ -572,9 +592,16 @@ func (s *Server) connectMCP(ctx context.Context, config mcpStoredConnection, tra
 		session.Close()
 		return nil, nil, fail(413, "MCP 工具定义过长")
 	}
-	s.mu.Lock()
-	_, err = s.db.Exec("INSERT OR REPLACE INTO ai_mcp_tool_catalog(server_id,config_version,catalog,checked_at) VALUES(?,?,?,?)", config.ID, config.Version, string(raw), now())
-	s.mu.Unlock()
+	if s.dora != nil {
+		err = s.recordHostedTools(ctx, config, tools)
+	} else {
+		_, err = s.db.ExecContext(ctx, "INSERT OR REPLACE INTO ai_mcp_tool_catalog(server_id,config_version,catalog,checked_at) VALUES(?,?,?,?)", config.ID, config.Version, string(raw), now())
+	}
+	if err != nil {
+		span.End("", err)
+		session.Close()
+		return nil, nil, err
+	}
 	span.End(fmt.Sprintf("%d tools", len(tools)), err)
 	return session, tools, nil
 }
