@@ -42,7 +42,7 @@ export function supplementConversation(turns: SupplementTurn[]): SupplementTurn[
   }
   return selected;
 }
-export interface SupplementPreview { path: string; version: string; content: string; fragment: string; action: 'new' | 'existing'; targetTitle: string; summary: string; renumbered: boolean }
+export interface SupplementPreview { path: string; version: string; content: string; fragment: string; action: 'new' | 'existing' | 'mixed'; targetTitle: string; summary: string; renumbered: boolean }
 export interface SupplementRequest {
   path: string; version: string; anchor: Anchor; question: string; answer: string; history: SupplementTurn[];
   sessionId?: string; turnId?: string; conversationScope: 'turn' | 'conversation'; model: string; skillIds: string[]; mode: SupplementMode; targetId: string;

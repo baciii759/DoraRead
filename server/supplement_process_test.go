@@ -68,7 +68,7 @@ func TestSupplementProcessReportsRepairAndPreview(t *testing.T) {
 		if attempt == 2 {
 			plan.Summary = "补充示例"
 		}
-		content, _ := json.Marshal(plan)
+		content, _ := marshalSupplementChanges(plan)
 		chars = utf8.RuneCount(content)
 		delta, _ := json.Marshal(Object{"text": string(content)})
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -86,7 +86,7 @@ func TestSupplementProcessReportsRepairAndPreview(t *testing.T) {
 		stages = append(stages, e.Attributes.Stage)
 		switch e.Attributes.Stage {
 		case "invalid":
-			if e.Attributes.Attempt != 1 || len(e.Attributes.Issues) == 0 || e.Attributes.Issues[0].Field != "summary" {
+			if e.Attributes.Attempt != 1 || len(e.Attributes.Issues) == 0 || e.Attributes.Issues[0].Field != "changes[0].summary" {
 				t.Fatalf("missing repair cause: %+v", e)
 			}
 		case "completed":
@@ -137,7 +137,7 @@ func TestSupplementProcessReportsInterruptedDelivery(t *testing.T) {
 					return
 				}
 				calls++
-				plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "标题", Markdown: "正文", Summary: "摘要"})
+				plan, _ := marshalSupplementChanges(SupplementPlan{Action: "new", TargetID: "root", Title: "标题", Markdown: "正文", Summary: "摘要"})
 				delta, _ := json.Marshal(Object{"text": string(plan)})
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)

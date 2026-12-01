@@ -467,7 +467,7 @@ func TestDoraPromptAndTraceCoverEditAndSupplement(t *testing.T) {
 						Edits:   []DocumentEditOperation{{Op: "insert_after", Find: "# Title", Content: "\n\n## 新增"}},
 					})
 				default:
-					plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "补充正文。", Summary: "新增问题"})
+					plan, _ := marshalSupplementChanges(SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "补充正文。", Summary: "新增问题"})
 					delta, _ := json.Marshal(Object{"text": string(plan)})
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = w.Write([]byte("event: delta\ndata: " + string(delta) + "\n\nevent: done\ndata: {\"model\":\"test-model\",\"usage\":{\"input_tokens\":600,\"output_tokens\":80,\"total_tokens\":680}}\n\n"))

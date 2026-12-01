@@ -241,38 +241,3 @@ func sequentialDomain(source []byte, sections []OutlineSection, level, start, en
 	}
 	return number > 0
 }
-
-// Renumber only a recognized 1..N sequence, leaving all answer bytes intact.
-func renumberQuestions(source []byte, level, start, end int) ([]byte, bool) {
-	sections := markdownOutline(source)
-	number, changes := 0, 0
-	type edit struct {
-		start, stop int
-		text        string
-	}
-	edits := []edit{}
-	for _, section := range sections {
-		if section.Level != level || section.Start < start || section.Start >= end {
-			continue
-		}
-		number++
-		line := source[section.Start:lineEnd(source, section.Start)]
-		prefix := atxPrefix.Find(line)
-		position := section.Start + len(prefix)
-		match := numberedTitle.FindIndex(source[position:lineEnd(source, section.Start)])
-		stop := position
-		if match != nil {
-			stop += match[1]
-		}
-		replacement := strconv.Itoa(number) + ". "
-		if string(source[position:stop]) != replacement {
-			edits = append(edits, edit{position, stop, replacement})
-			changes++
-		}
-	}
-	for i := len(edits) - 1; i >= 0; i-- {
-		e := edits[i]
-		source = append(append(append([]byte{}, source[:e.start]...), e.text...), source[e.stop:]...)
-	}
-	return source, changes > 1
-}

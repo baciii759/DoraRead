@@ -102,7 +102,12 @@ func (s *Server) reportSupplement(w http.ResponseWriter, r *http.Request, input 
 	}
 	if err == nil {
 		summary, _ := preview["summary"].(string)
-		p.event("completed", "补充预览已生成", Object{"action": preview["action"], "targetTitle": preview["targetTitle"], "summary": summary})
+		changes, _ := preview["changes"].([]Object)
+		destinations := make([]Object, 0, len(changes))
+		for _, change := range changes {
+			destinations = append(destinations, Object{"action": change["action"], "targetId": change["targetId"], "targetTitle": change["targetTitle"], "title": change["title"]})
+		}
+		p.event("completed", "补充预览已生成", Object{"action": preview["action"], "targetTitle": preview["targetTitle"], "summary": summary, "changeCount": len(changes), "destinations": destinations})
 		p.span.End(summary, nil)
 		trace.finish(summary, nil)
 		return

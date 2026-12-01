@@ -51,7 +51,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
     if (input.format) {
      const data = JSON.parse(input.prompt.slice(input.prompt.indexOf('\n') + 1));
      const plan = { action: data.mode === 'auto' ? 'new' : data.mode, targetId: data.mode === 'auto' ? 'h1' : data.targetId, title: data.mode==='existing' ? '' : '新的知识点？', markdown: '补充后的说明。', summary: '与基础章节主题一致。' };
-     res.end('event: delta\ndata: '+JSON.stringify({ text: JSON.stringify(plan) })+'\n\nevent: done\ndata: {}\n\n'); return;
+     res.end('event: delta\ndata: '+JSON.stringify({ text: JSON.stringify({ changes: [plan] }) })+'\n\nevent: done\ndata: {}\n\n'); return;
     }
     const question = input.prompt.slice(input.prompt.lastIndexOf('用户本次提问：\n') + '用户本次提问：\n'.length);
     if (question === '保持生成') {
