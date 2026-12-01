@@ -156,7 +156,7 @@ export default function AISupplement({ context, result, skillIds, model, history
     {(generating || steps.length > 0 || reasoning || generated > 0) && (generating ? process : <details className="ai-supplement-process-details"><summary>查看整理过程</summary>{process}</details>)}
     {error && <div className="ai-error" role="alert"><span>{error}</span></div>}
     {preview && <div className="ai-supplement-preview">
-      <div className="supplement-target"><span>{preview.action === 'new' ? '新增问题' : '补充已有问题'}</span><strong>{preview.targetTitle}</strong></div>
+      <div className="supplement-target"><span>{preview.action === 'mixed' ? '整理补充' : preview.action === 'new' ? '新增问题' : '补充已有问题'}</span><strong>{preview.targetTitle}</strong></div>
       {preview.summary && <p className="ai-note">{preview.summary}</p>}
       {preview.renumbered && <p className="ai-note">后续问题编号将自动顺延。</p>}
       <article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: previewHTML }}/>

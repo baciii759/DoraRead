@@ -54,7 +54,12 @@ test.describe.serial('Skill configuration and full document supplements', () => 
           const timer = setTimeout(() => response.end(), 30000);
           response.on('close', () => { clearTimeout(timer); canceled++; }); return;
         }
-        response.end('event: delta\ndata: ' + JSON.stringify({ text: JSON.stringify(plan) }) + '\n\nevent: done\ndata: {}\n\n'); return;
+        const changes = data.mode === 'auto' ? [
+          { action: 'existing', targetId: 'h5', title: '', markdown: '验证时补充对照组。', summary: '补充实践章节的验证方法。' },
+          plan,
+          { action: 'new', targetId: 'h4', title: '如何记录结果？', markdown: '记录样本数。', summary: '在实践章节新增记录方法。' },
+        ] : [plan];
+        response.end('event: delta\ndata: ' + JSON.stringify({ text: JSON.stringify({ changes }) }) + '\n\nevent: done\ndata: {}\n\n'); return;
       }
       response.end('event: delta\ndata: ' + JSON.stringify({ text: '可用于补充的新解释。' }) + '\n\nevent: done\ndata: {}\n\n');
     });
@@ -113,14 +118,17 @@ test.describe.serial('Skill configuration and full document supplements', () => 
     await ask('解释概率'); expect(prompts.at(-1).instructions).toContain('SKILL_MARKER'); expect(prompts.at(-1).prompt).not.toContain('documentContent');
   });
 
-  test('previews a new question using the whole document, then saves and renumbers it across clients', async () => {
+  test('previews mixed question changes and saves them to their sections in one action', async () => {
     await page.getByRole('button', { name: '补充到文档', exact: true }).click();
     await page.getByRole('button', { name: '生成补充预览', exact: true }).click(); await expect(page.locator('.ai-supplement-preview')).toContainText('3. 新增的知识点？');
+    await expect(page.locator('.ai-supplement-preview')).toContainText('新增 2 个问题，补充 1 个已有问题');
+    await expect(page.locator('.ai-supplement-preview .markdown-body')).toContainText('验证时补充对照组。');
+    expect(prompts.at(-1).format.schema.properties.changes.items.required).toContain('targetId');
     expect(prompts.at(-1).prompt).toContain('全文独有的背景事实'); expect(prompts.at(-1).instructions).toContain('SKILL_MARKER'); expect(prompts.at(-1).format.strict).toBe(true);
     const before = await api(peer, '/api/documents/' + documentPath.slice(6)); expect(before.content).toBe(original);
     await page.getByRole('button', { name: '保存补充', exact: true }).click();
     await expect(page.locator('.ai-modal')).toHaveCount(0); await expect(peer.locator('.reader-container .markdown-body')).toContainText('4. 如何验证？');
-    const after = await api(peer, '/api/documents/' + documentPath.slice(6)); expect(after.content).toContain('### 3. 新增的知识点？'); expect(after.content).toContain('抽样原有回答。');
+    const after = await api(peer, '/api/documents/' + documentPath.slice(6)); expect(after.content).toContain('### 3. 新增的知识点？'); expect(after.content).toContain('抽样原有回答。'); expect(after.content).toMatch(/## 基础[\s\S]*### 3\. 新增的知识点？[\s\S]*## 实践[\s\S]*### 4\. 如何验证？[\s\S]*验证时补充对照组。[\s\S]*### 5\. 如何记录结果？/);
   });
 
   test('supports explicit existing-question supplements, leaves the document untouched after cancellation, and rejects stale previews', async () => {

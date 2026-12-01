@@ -35,7 +35,7 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
    if(input.question==='后台生成测试'){res.write('event: delta\ndata: {"text":"后台会话正在回答。"}\n\n');const timer=setTimeout(()=>res.end('event: done\ndata: {}\n\n'),30000);res.on('close',()=>{cancelled++;clearTimeout(timer);});return;}
    if(input.question==='统计口径测试'){res.end('event: delta\ndata: '+JSON.stringify({text:'统计测试回答。'})+'\n\nevent: done\ndata: '+JSON.stringify({usage:{input_tokens:7,output_tokens:2}})+'\n\n');return;}
    if(input.format?.name==='agent_route'){res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify({action:'answer'})})+'\n\nevent: done\ndata: {}\n\n');return;}
-   if(input.format){const plan={action:'existing',targetId:'h2',title:'',markdown:'根据问答整理的补充。',summary:'补充已有问题。'};res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify(plan)})+'\n\nevent: done\ndata: {}\n\n');return;}
+   if(input.format){const plan={action:'existing',targetId:'h2',title:'',markdown:'根据问答整理的补充。',summary:'补充已有问题。'};res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify({changes:[plan]})})+'\n\nevent: done\ndata: {}\n\n');return;}
    res.end('event: delta\ndata: '+JSON.stringify({text:'答复：'+input.question+'。\n\n这是本会话中的独立说明。'})+'\n\nevent: done\ndata: {}\n\n');
   });await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
   const initialized=spawnSync(path.join(project,'deploy/folio-server-local'),['-data',path.join(directory,'data'),'-init'],{input:JSON.stringify({username:'reader',password:'a-long-test-password-for-folio'}),encoding:'utf8'});expect(initialized.status).toBe(0);

@@ -378,7 +378,7 @@ func fallbackPrompt(kind doraPromptKind) string {
 	case doraPromptEdit:
 		return documentEditInstructions + "\n\n" + documentEditValidationRules
 	case doraPromptSupplement:
-		return aiReaderInstructions + "\n\n" + supplementInstructions + "\n\n" + supplementValidationRules
+		return aiReaderInstructions + "\n\n" + batchSupplementInstructions
 	default:
 		return aiReaderInstructions
 	}

@@ -28,11 +28,27 @@ func TestOutlineUsesRealRootHeadingsAndByteOffsets(t *testing.T) {
 	}
 }
 
+func marshalSupplementChanges(plans ...SupplementPlan) ([]byte, error) {
+	return json.Marshal(Object{"changes": plans})
+}
+
+func previewTestPlan(source []byte, sections []OutlineSection, input SupplementInput, plan SupplementPlan) (Object, error) {
+	data, err := marshalSupplementChanges(plan)
+	if err != nil {
+		return nil, err
+	}
+	plans, issues := checkedSupplementPlans(data, sections, input)
+	if len(issues) > 0 {
+		return nil, fmt.Errorf("%v", issues)
+	}
+	return integrateSupplementPlans(source, sections, input, plans)
+}
+
 func TestSupplementInsertionsPreserveAnswersAndNumbering(t *testing.T) {
 	original := "# 文档\n\n## 分类甲\n\n### 1. 问题甲\n\n回答 A。\n\n### 2. 问题乙\n\n回答 B。\n\n## 分类乙\n\n### 3. 问题丙\n\n回答 C。\n"
 	source := []byte(original)
 	input := SupplementInput{Mode: "new", TargetID: "h1"}
-	preview, err := integrateSupplement(source, markdownOutline(source), input, SupplementPlan{Action: "new", TargetID: "h1", Title: "问题丁", Markdown: "新增答案。", Summary: "相同主题"})
+	preview, err := previewTestPlan(source, markdownOutline(source), input, SupplementPlan{Action: "new", TargetID: "h1", Title: "问题丁", Markdown: "新增答案。", Summary: "相同主题"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +61,7 @@ func TestSupplementInsertionsPreserveAnswersAndNumbering(t *testing.T) {
 			t.Fatal("lost original answer")
 		}
 	}
-	preview, err = integrateSupplement(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h2"}, SupplementPlan{Action: "existing", TargetID: "h2", Markdown: "#### 例子\n\n补充到甲。"})
+	preview, err = previewTestPlan(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h2"}, SupplementPlan{Action: "existing", TargetID: "h2", Markdown: "#### 例子\n\n补充到甲。", Summary: "补充例子"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +71,7 @@ func TestSupplementInsertionsPreserveAnswersAndNumbering(t *testing.T) {
 	}
 	// Repeated text and reset sequences in separate categories must not be globally renumbered.
 	local := strings.Replace(original, "### 3. 问题丙", "### 1. 问题丙", 1)
-	preview, err = integrateSupplement([]byte(local), markdownOutline([]byte(local)), input, SupplementPlan{Action: "new", TargetID: "h1", Title: "新问题", Markdown: "答案。"})
+	preview, err = previewTestPlan([]byte(local), markdownOutline([]byte(local)), input, SupplementPlan{Action: "new", TargetID: "h1", Title: "新问题", Markdown: "答案。", Summary: "归入甲"})
 	if err != nil || !strings.Contains(preview["content"].(string), "### 3. 新问题") || !strings.Contains(preview["content"].(string), "### 1. 问题丙") {
 		t.Fatal(err, preview)
 	}
@@ -71,14 +87,14 @@ func TestSupplementRejectsEscapingOrIncompleteMarkdown(t *testing.T) {
 		{Action: "new", TargetID: "h1", Title: "title\n## injected", Markdown: "text"},
 		{Action: "new", TargetID: "root", Title: "title", Markdown: "text"},
 	} {
-		if _, err := integrateSupplement(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h1"}, plan); err == nil {
+		if _, err := previewTestPlan(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h1"}, plan); err == nil {
 			t.Fatalf("accepted invalid plan: %+v", plan)
 		}
 	}
 	if err := validateFragment("```html\n<div>example</div>\n```\n\n$$x$$", 3); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := integrateSupplement(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h1"}, SupplementPlan{Action: "existing", TargetID: "h1", Markdown: "## 同名标题\n\n补充正文。", Summary: "自动降级"})
+	preview, err := previewTestPlan(source, markdownOutline(source), SupplementInput{Mode: "existing", TargetID: "h1"}, SupplementPlan{Action: "existing", TargetID: "h1", Markdown: "## 同名标题\n\n补充正文。", Summary: "自动降级"})
 	if err != nil || !strings.Contains(preview["fragment"].(string), "### 同名标题") {
 		t.Fatal(err, preview)
 	}
@@ -262,7 +278,7 @@ func TestSupplementRequiresCompletedStreamAndChecksCurrentVersion(t *testing.T) 
 				if body["format"].(map[string]any)["strict"] != true || !strings.Contains(body["prompt"].(string), "Unrelated private paragraph") {
 					t.Error("structured whole-document request missing")
 				}
-				plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "New question?", Markdown: "New answer.", Summary: "New topic"})
+				plan, _ := marshalSupplementChanges(SupplementPlan{Action: "new", TargetID: "root", Title: "New question?", Markdown: "New answer.", Summary: "New topic"})
 				if scenario == "malformed" {
 					plan = []byte(`{"action":"new","targetId":"root","title":"x","markdown":"y","summary":"z","unexpected":true}`)
 				}
@@ -322,7 +338,7 @@ func TestSupplementAutomaticallyRepairsInvalidModelOutput(t *testing.T) {
 		if calls == 2 {
 			plan.Summary = "补充会话中的新主题"
 		}
-		encoded, _ := json.Marshal(plan)
+		encoded, _ := marshalSupplementChanges(plan)
 		delta, _ := json.Marshal(Object{"text": string(encoded)})
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)
@@ -347,7 +363,7 @@ func TestSupplementStopsAfterThreeInvalidModelOutputs(t *testing.T) {
 			calls := 0
 			s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "正文。", Summary: ""})
+				plan, _ := marshalSupplementChanges(SupplementPlan{Action: "new", TargetID: "root", Title: "新问题", Markdown: "正文。", Summary: ""})
 				delta, _ := json.Marshal(Object{"text": string(plan)})
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\nevent: done\ndata: {}\n\n", delta)
@@ -377,7 +393,7 @@ func TestSupplementStreamsProgressAndUsesStoredSessionHistory(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		prompt, _ := body["prompt"].(string)
 		prompts = append(prompts, prompt)
-		plan, _ := json.Marshal(SupplementPlan{Action: "new", TargetID: "root", Title: "会话总结", Markdown: "整合后的补充。", Summary: "覆盖整个会话"})
+		plan, _ := marshalSupplementChanges(SupplementPlan{Action: "new", TargetID: "root", Title: "会话总结", Markdown: "整合后的补充。", Summary: "覆盖整个会话"})
 		delta, _ := json.Marshal(Object{"text": string(plan)})
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: reasoning\ndata: {\"text\":\"先梳理会话主题\"}\n\n")
