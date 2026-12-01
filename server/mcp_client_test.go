@@ -98,7 +98,13 @@ func TestMCPToolsFeedAnswerAndReviewableDocumentEdit(t *testing.T) {
 				case "agent_route":
 					writeAgentRouteDecision(w, action)
 				case "mcp_tool_decision":
-					if planned.Add(1) == 1 {
+					attempt := planned.Add(1)
+					if attempt == 1 {
+						writeMCPDecision(w, mcpDecision{Action: "call", Tool: serverID + ":lookup", Arguments: `{"query":42}`, Reason: "查询"})
+					} else if attempt == 2 {
+						if !strings.Contains(prompt, "上一轮输出未通过校验") {
+							t.Error("invalid MCP argument did not trigger repair")
+						}
 						writeMCPDecision(w, mcpDecision{Action: "call", Tool: serverID + ":lookup", Arguments: `{"query":"cache"}`, Reason: "查询缓存资料"})
 					} else {
 						writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}"})

@@ -153,23 +153,11 @@ func (s *Server) decideAgentRoute(ctx context.Context, trace *aiTrace, input AII
 	}
 	instructions := s.promptFor(ctx, doraPromptRoute, nil)
 	ctx = withContextOutput(withCallTrace(ctx, trace, span, "route", nil), 1024)
-	response, err := s.ai.streamMedia(ctx, input.Model, routePrompt, instructions, s.lightReasoningEffort(ctx, input.Model), agentRouteFormat(), nil)
-	if err != nil {
-		span.End("", err)
-		return "", err
-	}
-	defer response.Body.Close()
-	var captured captureObserver
-	value, err := collectAIJSONLimited(response.Body, captured.Observe, 4096)
-	captured.apply(span)
-	if err != nil {
-		span.End("", err)
-		return "", err
-	}
-	action, err := decodeAgentRouteDecision(value)
-	span.End(string(value), err)
-	if err != nil {
-		return "", err
-	}
-	return action, nil
+	var action string
+	err = s.checkedOutput(ctx, structuredRequest{name: "repair route decision", model: input.Model, prompt: routePrompt, instructions: instructions, reasoning: s.lightReasoningEffort(ctx, input.Model), format: agentRouteFormat(), maxBytes: 4096}, func(raw []byte) error {
+		var decodeErr error
+		action, decodeErr = decodeAgentRouteDecision(raw)
+		return decodeErr
+	})
+	return action, err
 }

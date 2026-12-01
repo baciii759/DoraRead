@@ -796,6 +796,9 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 			edited, issues = applyDocumentEditPlan([]byte(draft), plan)
 		}
 		if len(issues) > 0 {
+			if llmSpan != nil {
+				llmSpan.span.AddEvent("补丁校验失败", Object{"attempt": attempt, "issues": issues, "retry": attempt < maxDocumentEditAttempts})
+			}
 			lastIssues = issues
 			if attempt == maxDocumentEditAttempts {
 				failEdit(fail(422, "AI 多次未通过修改补丁校验，请调整指令后重试"))
