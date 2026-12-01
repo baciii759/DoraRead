@@ -15,6 +15,7 @@ import (
 )
 
 type doraFixture struct {
+	mcps     map[string]hostedMCP
 	mu       sync.Mutex
 	prompts  map[string]string
 	skills   map[string]doraSkill
@@ -26,7 +27,7 @@ type doraFixture struct {
 }
 
 func newDoraFixture() *doraFixture {
-	return &doraFixture{
+	return &doraFixture{mcps: map[string]hostedMCP{},
 		prompts: map[string]string{
 			"folio-reader-system": "DORA_READER_SYSTEM：优先依据资料回答。",
 			"folio-agent-route":   "DORA_ROUTE_SYSTEM：只输出 route JSON。",
@@ -47,6 +48,8 @@ func (f *doraFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
+	case r.URL.Path == mcpRegistryPath || strings.HasPrefix(r.URL.Path, mcpRegistryPath+"/"):
+		f.serveRegistryMCP(w, r)
 	case r.URL.Path == "/v1/traces" && r.Method == http.MethodPost:
 		var payload map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&payload)

@@ -116,6 +116,11 @@ func TestMCPToolsFeedAnswerAndReviewableDocumentEdit(t *testing.T) {
 					fmt.Fprint(w, "event: delta\ndata: {\"text\":\"Based on the tool result.\"}\n\nevent: done\ndata: {}\n\n")
 				}
 			})
+			if action == "answer" {
+				registry := httptest.NewServer(newDoraFixture())
+				defer registry.Close()
+				s.dora = doraServiceForTest(t, registry)
+			}
 			config := testMCPConfig(t, s, upstream.URL)
 			serverID = config.ID
 			input["mcpIds"] = []string{serverID}
