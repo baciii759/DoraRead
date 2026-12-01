@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -80,5 +81,30 @@ func TestBatchRejectsInvalidDestinationsAsAWhole(t *testing.T) {
 		if _, err := supplementItems([]byte(raw)); err == nil {
 			t.Fatal("accepted", raw)
 		}
+	}
+}
+
+func TestSupplementPromptDecisionTable(t *testing.T) {
+	var rules struct {
+		Scope  map[string]string `json:"conversationScope"`
+		Action map[string]struct{ TargetID, Title, Markdown string }
+		Mode   map[string]struct {
+			AllowedActions []string
+			TargetID       string
+		}
+	}
+	if err := json.Unmarshal([]byte(supplementDecisionRules), &rules); err != nil {
+		t.Fatal(err)
+	}
+	if rules.Scope["turn"] == "" || rules.Scope["conversation"] == "" || rules.Action["existing"].TargetID == "" || rules.Action["existing"].Title != "" || rules.Action["new"].Title == "" {
+		t.Fatal("incomplete scope or action rules")
+	}
+	for name, want := range map[string]string{"auto": "new,existing", "new": "new", "existing": "existing"} {
+		if strings.Join(rules.Mode[name].AllowedActions, ",") != want || rules.Mode[name].TargetID == "" {
+			t.Errorf("unexpected %s mode rule", name)
+		}
+	}
+	if !strings.Contains(fallbackPrompt(doraPromptSupplement), supplementDecisionRules) {
+		t.Fatal("runtime prompt is missing the decision table")
 	}
 }
