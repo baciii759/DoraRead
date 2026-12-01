@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Braces, Check, ChevronDown, ChevronRight, Copy, Expand, History, Loader2, MessageSquarePlus, Paperclip, Plus, Quote, RefreshCw, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
+import { Braces, Check, Copy, Expand, History, Loader2, MessageSquarePlus, Paperclip, Plus, Quote, RefreshCw, Send, Sparkles, Square, X } from 'lucide-react';
 import type { Anchor, ReaderDocument } from '../types';
 import { request } from '../cloud/bridge';
 import { streamAgentTurn, type AIContext, type AIScope, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit } from '../cloud/ai';
@@ -8,7 +8,7 @@ import { renderMarkdown } from '../lib/markdown';
 import { chatFileAccept } from '../cloud/chat-media';
 import { folio } from '../platform';
 import { IconButton, Modal, StyledSelect } from './UI';
-import { MCPPicker } from './MCP';
+import { ToolPicker } from './ToolPicker';
 import { mcpServers, type MCPServer, type MCPActivity } from '../cloud/mcp';
 import ContextUsage from './ContextUsage';
 import TurnContext from './TurnContext';
@@ -17,7 +17,6 @@ import ChatHistory from './ChatHistory';
 import ChatMedia from './ChatMedia';
 import CacheUsage from './CacheUsage';
 import ReasoningPanel from './ReasoningPanel';
-import FloatingMenu from './FloatingMenu';
 import AgentEditTurn, { type AgentEditState } from './AgentEditTurn';
 import ModelPicker from './ModelPicker';
 import { uploadChatFile, maxChatFileBytes } from '../cloud/chat-media';
@@ -138,8 +137,6 @@ function ChatConversation(props: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const attachRef = useRef<HTMLInputElement>(null);
-  const skillTriggerRef = useRef<HTMLButtonElement>(null);
-  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const turnsRef = useRef(turns); turnsRef.current = turns;
   const alive = useRef(true), stickToBottom = useRef(true), fetching = useRef(false);
   const controller = useRef<AbortController | null>(null);
@@ -437,24 +434,12 @@ function ChatConversation(props: ConversationProps) {
           <button type="button" className="chat-attach-button chat-attach-icon" aria-label="添加附件" title="添加附件" disabled={uploading || loading || !loaded || attachments.length>=8} onClick={() => attachRef.current?.click()}>{uploading ? <Loader2 size={14} className="spin"/> : <Paperclip size={14}/>}<span className="visually-hidden">添加附件</span></button>
           <input ref={attachRef} type="file" hidden accept={chatFileAccept} multiple onChange={event => { const files = [...event.target.files || []]; event.target.value = ''; void addFiles(files); }}/>
           <div className="chat-model-inline"><ContextUsage input={previewInput} window={selectedDetail?.context_window} usage={lastMeasured?.usage} lastContext={lastMeasured?.contextUsage} generating={generating || !!routingTurn} disabled={loading || !loaded || !catalog?.available} truncate={truncateHistory} onTruncate={setTruncateHistory}/><ModelPicker models={catalog?.models || []} details={catalog?.model_details} value={model} effort={reasoningEffort} loading={loading} disabled={loading || !catalog?.available} onChange={(nextModel, nextEffort) => { setModel(nextModel); setReasoningEffort(nextEffort); }}/></div>
-          <div className="chat-input-toolbar-end"><MCPPicker onOpen={() => setMCPRefresh(value => value + 1)} servers={mcpList} selected={mcpIds || []} onChange={setMCPIds} onManage={props.onManageMCP} disabled={loading || !loaded}/>
-            <button ref={skillTriggerRef} type="button" className={`chat-skill-toggle${skillMenuOpen ? ' is-open' : ''}`} aria-label="选择 Skill" aria-haspopup="menu" aria-expanded={skillMenuOpen} onClick={() => setSkillMenuOpen(value => !value)}><Sparkles size={12}/>Skill <span>{skillIds?.length || 0}</span><ChevronDown size={11}/></button>
+          <div className="chat-input-toolbar-end"><ToolPicker servers={mcpList} skills={skills} mcpSelected={mcpIds || []} skillSelected={skillIds || []} onMCPChange={setMCPIds} onSkillChange={setSkillIds} onManageMCP={props.onManageMCP} onManageSkills={props.onManageSkills} onOpen={() => setMCPRefresh(value => value + 1)} disabled={loading || !loaded}/>
             <label className="chat-scope-inline"><StyledSelect aria-label="对话参考范围" value={scope} disabled={loading || !loaded} onChange={event => { const next = event.target.value as AIScope; setScope(next); if (next === 'none') setCitation(undefined); }}><option value="document">文档全文</option><option value="none">不参考文档</option>{anchor && <option value="selection">选区上下文</option>}</StyledSelect></label>
             <div className="chat-input-buttons">{(routingTurn || generating) && <button type="button" className="subtle-button" aria-label={routingTurn ? '停止判断' : '停止生成'} title={routingTurn ? '停止判断' : '停止生成'} onClick={() => controller.current?.abort()}><Square size={14}/></button>}<button type="submit" className="primary-button compact" aria-label="发送" title={routingTurn || generating ? '加入队列，当前回答结束后发送' : '发送'} disabled={(!question.trim()&&!attachments.length) || uploading || loading || !loaded || !catalog?.available}><Send size={14}/></button></div>
           </div>
         </div>
       </div>
-      <FloatingMenu open={skillMenuOpen} anchorRef={skillTriggerRef} onClose={() => setSkillMenuOpen(false)} label="选择 Skill" className="skill-menu">
-        <div className="skill-menu-header"><span>使用 Skill</span><small aria-live="polite">已选 {skillIds?.length || 0} / 8</small></div>
-        <div className="skill-menu-list">{skills.map(skill => {
-          const selected = skillIds?.includes(skill.id) || false;
-          return <button key={skill.id} type="button" role="menuitemcheckbox" aria-checked={selected} tabIndex={-1} title={skill.name} className={`skill-menu-item${selected ? ' is-selected' : ''}`} disabled={(skillIds?.length || 0) >= 8 && !selected} onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest' })} onClick={event => {
-            event.stopPropagation();
-            setSkillIds(current => current?.includes(skill.id) ? current.filter(id => id !== skill.id) : (current?.length || 0) < 8 ? [...current || [], skill.id] : current);
-          }}><span className="skill-menu-icon" aria-hidden="true"><Sparkles size={14}/></span><span className="skill-menu-name">{skill.name}</span><span className="skill-menu-check" aria-hidden="true">{selected && <Check size={15}/>}</span></button>;
-        })}{!skills.length && <div className="skill-menu-empty">尚未配置 Skill</div>}</div>
-        <div className="skill-menu-footer"><button type="button" role="menuitem" tabIndex={-1} className="skill-menu-manage" onClick={props.onManageSkills} disabled={busy}><Settings2 size={14}/><span>管理 Skill</span><ChevronRight size={14}/></button></div>
-      </FloatingMenu>
     </form>
     {inspectingTurn && createPortal(<Modal title="本轮调用上下文" className="turn-context-modal" onClose={() => setInspectingTurn(null)}><TurnContext path={doc.path} sessionId={props.session.id} turnId={inspectingTurn.id} traceId={inspectingTurn.traceId}/></Modal>, document.body)}
   </section>;

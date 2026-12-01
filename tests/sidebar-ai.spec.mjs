@@ -93,7 +93,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
 
   test('uses multiple selections within one conversation and synchronizes turns across clients and reloads', async ({}, info) => {
    await select(quoteA); await expect(page.getByRole('tab', { name: 'AI 对话', exact: true })).toHaveAttribute('aria-selected','true');
-   await chat(page).getByRole('button',{name:'选择 Skill',exact:true}).click();const skill=page.getByRole('menuitemcheckbox',{name:'写作规则',exact:true});if(await skill.getAttribute('aria-checked')!=='true')await skill.click();await page.keyboard.press('Escape');await chat(page).getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:'other-model',exact:true}).click();
+   await chat(page).getByRole('button',{name:'选择 MCP 与 Skill',exact:true}).click();const skill=page.getByRole('menuitemcheckbox',{name:'写作规则',exact:true});if(await skill.getAttribute('aria-checked')!=='true')await skill.click();await page.keyboard.press('Escape');await chat(page).getByRole('button',{name:'回答模型',exact:true}).click();await page.getByRole('option',{name:'other-model',exact:true}).click();
    await ask('解释第一段'); await expect(chat(page).locator('.cache-usage').last()).toHaveText('缓存 75.0%'); expect(prompts.at(-1).instructions).toContain('CHAT_SKILL_MARKER'); expect(prompts.at(-1).prompt).not.toContain('documentContent'); expect(prompts.at(-1).prompt).not.toContain('仅全文模式发送的背景事实');
    await select(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(1); await ask('结合上一轮比较');
    expect(prompts.at(-1).prompt).toContain(quoteA); expect(prompts.at(-1).prompt).toContain(quoteB); await expect(chat(page).locator('.chat-turn')).toHaveCount(2);
