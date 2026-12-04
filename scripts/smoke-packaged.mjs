@@ -6,8 +6,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'folio-packaged-'));
-const bundle = process.argv[2] ? path.resolve(process.argv[2]) : path.join(project, 'release/mac-arm64/墨读 Folio.app');
-const executablePath = path.join(bundle, 'Contents/MacOS/墨读 Folio');
+const bundle = process.argv[2] ? path.resolve(process.argv[2]) : path.join(project, process.platform === 'win32' ? 'release/win-unpacked/墨读 Folio.exe' : 'release/mac-arm64/墨读 Folio.app');
+const executablePath = process.platform === 'win32' ? bundle : path.join(bundle, 'Contents/MacOS/墨读 Folio');
 const app = await electron.launch({ executablePath, args: [], env: { ...process.env, FOLIO_ALLOW_MULTIPLE: '1', FOLIO_DATA_DIR: path.join(temporary, 'data') } });
 let closed = false;
 try {

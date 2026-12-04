@@ -1,11 +1,12 @@
 # DoraRead
 
-Markdown 与 PDF 阅读、批注和 AI 对话工具，提供 macOS App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，两端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
+Markdown 与 PDF 阅读、批注和 AI 对话工具，提供 macOS、Windows App 和 Web 版。文件正文、评论、书签和阅读设置保存在 CVM 的 SQLite 数据库中，各端登录同一账号后使用同一份数据。个人文档和数据库不进入 Git 仓库。
 
 ## 开始阅读
 
 - Web：访问部署时配置的 `FOLIO_ORIGIN`。
 - Mac App：`release/mac-arm64/墨读 Folio.app`，适用于 Apple 芯片 Mac。
+- Windows App：运行 `release/DoraRead-Windows-Setup-2.5.0.exe` 安装，支持 Windows 10/11 x64。
 - 当前部署的登录信息位于本机 `private/登录信息.txt`。凭据不会打进安装包或 Web 静态文件。
 
 ![Markdown 阅读与选区批注演示](docs/screenshots/folio-light.png)
@@ -86,7 +87,7 @@ OpenAI 由 `integrations/openai-cvm-service/` 中的 CVM 服务调用 Responses 
 
 ## 功能
 
-- 文件：打开和导入 Markdown 与 PDF、全部文档书库、多文件标签页、最近阅读、置顶，以及桌面端的拖放和 Finder 定位。
+- 文件：新建、打开和导入 Markdown 与 PDF、全部文档书库、多文件标签页、最近阅读、置顶，以及桌面端的拖放和文件定位。
 - 阅读：标题目录、正文搜索、匹配项跳转、书签、阅读进度恢复和专注模式。
 - 排版：浅色、深色、暖纸与跟随系统，支持字体、字号、行距和正文宽度设置。
 - Markdown：CommonMark、表格、任务列表、删除线、自动链接、脚注、代码高亮、代码复制、KaTeX 公式和 Mermaid 图。
@@ -151,6 +152,14 @@ npm run test:e2e
 ```bash
 npm run package
 ```
+
+生成 Windows 安装包：
+
+```bash
+npm run package:win
+```
+
+安装包输出到 `release/DoraRead-Windows-Setup-2.5.0.exe`。Windows 构建包含文件关联、开始菜单和桌面快捷方式；当前安装包未配置 Authenticode 证书，系统可能显示 SmartScreen 提醒。
 
 当前使用本地 ad-hoc 签名，未配置 Apple Developer ID 签名和公证。打包前可将 `electron/cloud-default.example.json` 复制为 `electron/cloud-default.json` 并配置服务地址；后者已被 Git 忽略。本地 App 资料目录中的 `cloud.json` 可以覆盖打包配置。没有服务地址时使用本地模式。配置仅允许 HTTPS，回环地址可用 HTTP 进行开发。
 

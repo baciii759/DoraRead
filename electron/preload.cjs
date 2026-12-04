@@ -7,11 +7,13 @@ const subscribe = (channel, callback) => {
 };
 contextBridge.exposeInMainWorld('folio', {
   cloud: process.argv.includes('--folio-cloud'),
+  platform: process.platform,
   collectAssets: path => invoke('collect-assets', path),
   localLinks: () => invoke('local-links'),
   linkLocal: (cloudPath, file, version) => invoke('link-local', cloudPath, file, version),
   mirrorLocal: (cloudPath, content, version) => invoke('mirror-local', cloudPath, content, version),
   listDocuments: () => invoke('list-documents'),
+  createDocument: title => invoke('create-document', title),
   bootstrap: () => invoke('bootstrap'),
   pendingFiles: () => invoke('pending-files'),
   open: () => invoke('open'),
@@ -31,6 +33,7 @@ contextBridge.exposeInMainWorld('folio', {
   reveal: path => invoke('reveal', path),
   external: url => invoke('external', url),
   copy: text => invoke('copy', text),
+  windowControl: action => invoke('window-control', action),
   pathForFile: file => webUtils.getPathForFile(file),
   onCommand: callback => subscribe('command', callback),
   onFiles: callback => subscribe('files-opened', callback),

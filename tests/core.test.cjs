@@ -32,7 +32,7 @@ test('comments, bookmarks, recents and settings survive a new process state', t 
   assert.equal(recovered.state.prefs.author, '读者');
   assert.equal(recovered.state.prefs.theme, 'dark');
   assert.equal(recovered.state.recents[0].path, '/notes/阅读.md');
-  assert.equal(fs.statSync(store.file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(store.file).mode & 0o777, 0o600);
 });
 
 test('a corrupted library recovers the last valid backup and preserves corrupt data', t => {
