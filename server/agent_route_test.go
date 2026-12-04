@@ -115,6 +115,65 @@ func TestAgentRouteIncludesPendingEditContext(t *testing.T) {
 	}
 }
 
+func TestAgentRouteAllowsZipAttachmentsInDocumentEdit(t *testing.T) {
+	edited := false
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		prompt := ""
+		if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
+			if err := r.ParseMultipartForm(2 << 20); err != nil {
+				t.Error(err)
+			}
+			prompt = r.FormValue("prompt")
+			if len(r.MultipartForm.File["files"]) != 0 {
+				t.Error("archive was forwarded as a binary part")
+			}
+			var format Object
+			_ = json.Unmarshal([]byte(r.FormValue("format")), &format)
+			if format["name"] != "document_edit" {
+				t.Error("unexpected edit format")
+			}
+		} else {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			prompt, _ = body["prompt"].(string)
+			format, _ := body["format"].(map[string]any)
+			if format["name"] == "agent_route" {
+				writeAgentRouteDecision(w, "edit")
+				return
+			}
+			if format["name"] != "document_edit" {
+				t.Errorf("unexpected format %v", format["name"])
+			}
+		}
+		if !strings.Contains(prompt, "ZIP_EDIT_MARKER") {
+			t.Error("archive text missing from edit prompt")
+		}
+		edited = true
+		writeDocumentEditPlan(w, DocumentEditPlan{
+			Summary: "沉淀附件笔记",
+			Edits:   []DocumentEditOperation{{Op: "insert_after", Find: "# Title", Content: "\n\n## 附件笔记"}},
+		})
+	})
+	if err := s.persist(); err != nil {
+		t.Fatal(err)
+	}
+	session := sessionForTest(t, s, input["path"].(string))
+	archive := buildTestArchive(t, map[string][]byte{"notes/README.md": []byte("ZIP_EDIT_MARKER\n")})
+	uploaded := uploadForTest(t, s, input["path"].(string), session.ID, "notes.zip", archive, true)
+	if uploaded.Code != 200 {
+		t.Fatal(uploaded.Code, uploaded.Body.String())
+	}
+	var file ChatAttachment
+	_ = json.Unmarshal(uploaded.Body.Bytes(), &file)
+	input["sessionId"] = session.ID
+	input["attachmentIds"] = []string{file.ID}
+	input["question"] = "根据附件内容将相关知识沉淀到当前文档"
+	result := call(t, s, "POST", "/api/ai/agent", input, true)
+	if result.Code != 200 || !edited || !strings.Contains(result.Body.String(), `"action":"edit"`) {
+		t.Fatal(result.Code, result.Body.String())
+	}
+}
+
 func TestAgentRouteRequiresAuthenticationAndValidSelection(t *testing.T) {
 	calls := 0
 	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
