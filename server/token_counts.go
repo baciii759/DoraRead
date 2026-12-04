@@ -21,6 +21,10 @@ func migrateTokenCounts(db *sql.DB) error {
 func mediaTokenEstimate(files []attachmentBlob) int {
 	count := 0
 	for _, file := range files {
+		// Archive contents are injected as extracted text, not as a media part.
+		if isArchiveMIME(file.MIME) {
+			continue
+		}
 		if len(file.MIME) >= 6 && file.MIME[:6] == "image/" {
 			count += 4096
 		} else {

@@ -1,8 +1,7 @@
 import type { ChatAttachment } from './ai';
 import { ApiError } from './bridge';
 
-export const chatFileAccept='.png,.jpg,.jpeg,.webp,.pdf,.mp3,.wav,.m4a,.ogg,.flac,.webm';
-export const maxChatFileBytes=18*1024*1024;
+export const chatFileAccept='.png,.jpg,.jpeg,.webp,.pdf,.mp3,.wav,.m4a,.ogg,.flac,.webm,.zip';
 export async function uploadChatFile(file:File,path:string,sessionId:string,signal?:AbortSignal):Promise<ChatAttachment>{
  const form=new FormData();form.set('path',path);form.set('sessionId',sessionId);form.set('file',file);
  const response=await fetch('/api/ai/attachments',{method:'POST',credentials:'same-origin',headers:{'X-Folio-Request':'1'},body:form,signal});const value=await response.json().catch(()=>({}));

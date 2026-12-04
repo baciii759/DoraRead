@@ -19,7 +19,7 @@ import CacheUsage from './CacheUsage';
 import ReasoningPanel from './ReasoningPanel';
 import AgentEditTurn, { type AgentEditState } from './AgentEditTurn';
 import ModelPicker from './ModelPicker';
-import { uploadChatFile, maxChatFileBytes } from '../cloud/chat-media';
+import { uploadChatFile } from '../cloud/chat-media';
 import { acknowledgeChatTurn, pendingChatTurns, saveChatTurn } from '../cloud/chat-storage';
 import { loadAppliedEdits, type AppliedDocumentEdit } from '../cloud/edit-storage';
 
@@ -253,7 +253,6 @@ function ChatConversation(props: ConversationProps) {
   async function addFiles(files: File[]) {
     if(uploading || !files.length) return;
     if(attachments.length+files.length>8){setError('每次最多发送 8 个附件');return;}
-    if(attachments.reduce((size,file)=>size+file.size,0)+files.reduce((size,file)=>size+file.size,0)>maxChatFileBytes){setError('本次附件合计不能超过 18 MiB');return;}
     const active=new AbortController();uploadController.current=active;setUploading(true);props.onRetain(props.session.id,true);setError('');
     try{for(const file of files){const saved=await uploadChatFile(file,doc.path,props.session.id,active.signal);if(alive.current)setAttachments(old=>[...old,saved]);}}
     catch(error){if(alive.current&&!active.signal.aborted)setError((error as Error).message);}
