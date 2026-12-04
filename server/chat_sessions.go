@@ -51,7 +51,11 @@ CREATE TABLE IF NOT EXISTS ai_chat_attachments (
  session_id TEXT NOT NULL REFERENCES ai_chat_sessions(id), name TEXT NOT NULL,
  mime TEXT NOT NULL, size INTEGER NOT NULL, content BLOB NOT NULL, created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ai_chat_attachment_session ON ai_chat_attachments(session_id);`)
+CREATE INDEX IF NOT EXISTS ai_chat_attachment_session ON ai_chat_attachments(session_id);
+CREATE TABLE IF NOT EXISTS ai_chat_attachment_texts (
+ attachment_id TEXT PRIMARY KEY REFERENCES ai_chat_attachments(id) ON DELETE CASCADE,
+ content TEXT NOT NULL, entries INTEGER NOT NULL DEFAULT 0, texts INTEGER NOT NULL DEFAULT 0
+);`)
 	if err != nil {
 		return err
 	}

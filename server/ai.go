@@ -229,6 +229,9 @@ func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions,
 			}
 		}
 		for _, file := range files {
+			if isArchiveMIME(file.MIME) {
+				continue
+			}
 			part, err := writer.CreateFormFile("files", file.Name)
 			if err != nil {
 				return nil, err

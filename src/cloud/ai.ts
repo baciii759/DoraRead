@@ -3,7 +3,7 @@ import type { Anchor } from '../types';
 import { contextRequest, type ContextPlan, type ContextUsageData } from './context';
 
 export interface CommentCitation { threadId: string; messageId?: string; author: string; text: string }
-export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string }
+export interface ChatAttachment { id: string; name: string; mime: string; size: number; url: string; entries?: number }
 export interface ChatUsage {
   inputTokens: number; cachedTokens?: number;
   outputTokens?: number; totalTokens?: number; reasoningTokens?: number;

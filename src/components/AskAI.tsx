@@ -13,7 +13,7 @@ import ContextUsage from './ContextUsage';
 import TurnContext from './TurnContext';
 import { contextRequest, contextUsage, type ContextUsageData } from '../cloud/context';
 import { pendingChatTurns } from '../cloud/chat-storage';
-import { maxChatFileBytes, uploadChatFile } from '../cloud/chat-media';
+import { uploadChatFile } from '../cloud/chat-media';
 import { folio } from '../platform';
 import { request } from '../cloud/bridge';
 import { streamAnswer, type AIContext, type AIResult, type AISkill, type AITurn, type ChatUsage, type ModelCatalog, type SupplementPreview, type ChatTurn, type ChatAttachment } from '../cloud/ai';
@@ -102,7 +102,6 @@ export default function AskAI({ context, readonly, dirty, onClose, onComment, on
   async function addFiles(files: File[]) {
     if(blocked || !context.sessionId || !files.length) return;
     if((draft.attachments?.length||0)+files.length>8){setError('每次最多发送 8 个附件');return;}
-    if((draft.attachments||[]).reduce((n,f)=>n+f.size,0)+files.reduce((n,f)=>n+f.size,0)>maxChatFileBytes){setError('本次附件合计不能超过 18 MiB');return;}
     const active=new AbortController();uploadController.current=active;setUploading(true);setError('');
     try{for(const file of files){const saved=await uploadChatFile(file,context.path,context.sessionId,active.signal);if(aliveRef.current)setDraft(old=>({...old,attachments:[...old.attachments||[],saved]}));}}
     catch(error){if(aliveRef.current&&!active.signal.aborted)setError((error as Error).message);}
