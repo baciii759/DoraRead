@@ -13,6 +13,8 @@
     "test": "node --experimental-strip-types --test tests/core.test.cjs tests/anchors.test.mjs tests/release.test.mjs",
     "test:e2e": "playwright test",
     "package": "npm run build && electron-builder --mac dir --arm64 && node scripts/sign.mjs",
+    "package:win": "npm run build && electron-builder --win nsis --x64",
+    "package:win:dir": "npm run build && electron-builder --win dir --x64",
     "icon": "swift scripts/icon.swift",
     "screenshots": "node scripts/screenshots.mjs"
   },
@@ -62,6 +64,28 @@
       "category": "public.app-category.productivity",
       "icon": "public/icon.icns",
       "identity": null
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "public/icon.png",
+      "artifactName": "DoraRead-Windows-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "DoraRead",
+      "deleteAppDataOnUninstall": false
     },
     "fileAssociations": [
       {

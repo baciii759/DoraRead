@@ -30,7 +30,11 @@ func openDatabase(data string) (*sql.DB, error) {
 	if err = f.Close(); err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: file}
+	databasePath := filepath.ToSlash(file)
+	if !strings.HasPrefix(databasePath, "/") {
+		databasePath = "/" + databasePath
+	}
+	u := url.URL{Scheme: "file", Path: databasePath}
 	q := url.Values{}
 	for _, pragma := range []string{"busy_timeout(5000)", "foreign_keys(1)", "journal_mode(WAL)", "synchronous(FULL)"} {
 		q.Add("_pragma", pragma)

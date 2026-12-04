@@ -746,6 +746,33 @@ func (s *Server) importDocument(input Import) (*Document, error) {
 	s.touch(d)
 	return d, nil
 }
+
+func (s *Server) createDocument(input string) (*Document, error) {
+	title := strings.TrimSpace(input)
+	if ext := path.Ext(title); ext != "" {
+		switch strings.ToLower(ext) {
+		case ".md", ".markdown", ".mdown", ".mkd", ".txt":
+			title = strings.TrimSpace(strings.TrimSuffix(title, path.Ext(title)))
+		}
+	}
+	if title == "" || title == "." || title == ".." || len(title) > 240 {
+		return nil, fail(400, "请输入 1 到 240 字节的文档名称")
+	}
+	for _, r := range title {
+		if r < 32 || r == 127 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return nil, fail(400, "文档名称不能包含路径分隔符或特殊字符")
+		}
+	}
+	names := map[string]bool{}
+	for _, d := range s.library.Documents {
+		names[strings.ToLower(d.Name)] = true
+	}
+	name := title + ".md"
+	for index := 2; names[strings.ToLower(name)]; index++ {
+		name = fmt.Sprintf("%s %d.md", title, index)
+	}
+	return s.importDocument(Import{Name: name, Content: "# " + title + "\n\n", Force: true})
+}
 func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	device := r.Header.Get("X-Folio-Device")
 	if len(device) > 100 {
@@ -838,25 +865,42 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		s.library.DefaultSession = session
 		return true, s.persist()
 	case "/api/documents":
-		if r.Method != "GET" {
-			return nil, fail(405, "请求方法不支持")
-		}
-		items := []Object{}
-		opened := map[string]int64{}
-		for _, item := range s.library.Recents {
-			opened[item.Path] = item.Opened
-		}
-		for _, doc := range s.library.Documents {
-			scroll, _ := doc.State["scroll"].(float64)
-			comments, _ := doc.State["comments"].([]any)
-			item := Object{"path": "cloud:" + doc.ID, "name": doc.Name, "title": doc.Title, "version": doc.Version, "modifiedAt": doc.Modified, "openedAt": opened["cloud:"+doc.ID], "readonly": doc.Readonly, "scroll": scroll, "commentsCount": len(comments)}
-			if doc.PDF != nil {
-				item["kind"] = "pdf"
-				item["pageCount"] = len(doc.PDF.Pages)
+		switch r.Method {
+		case "GET":
+			items := []Object{}
+			opened := map[string]int64{}
+			for _, item := range s.library.Recents {
+				opened[item.Path] = item.Opened
 			}
-			items = append(items, item)
+			for _, doc := range s.library.Documents {
+				scroll, _ := doc.State["scroll"].(float64)
+				comments, _ := doc.State["comments"].([]any)
+				item := Object{"path": "cloud:" + doc.ID, "name": doc.Name, "title": doc.Title, "version": doc.Version, "modifiedAt": doc.Modified, "openedAt": opened["cloud:"+doc.ID], "readonly": doc.Readonly, "scroll": scroll, "commentsCount": len(comments)}
+				if doc.PDF != nil {
+					item["kind"] = "pdf"
+					item["pageCount"] = len(doc.PDF.Pages)
+				}
+				items = append(items, item)
+			}
+			return Object{"documents": items}, nil
+		case "POST":
+			var input struct {
+				Title string `json:"title"`
+			}
+			if e := decodeBody(w, r, &input); e != nil {
+				return nil, e
+			}
+			doc, e := s.createDocument(input.Title)
+			if e != nil {
+				return nil, e
+			}
+			if e = s.persist(); e != nil {
+				return nil, e
+			}
+			v, e := s.view(doc)
+			return Object{"document": v, "recents": s.library.Recents}, e
 		}
-		return Object{"documents": items}, nil
+		return nil, fail(405, "请求方法不支持")
 	case "/api/documents/import-pdf":
 		if r.Method != "POST" {
 			return nil, fail(405, "请求方法不支持")

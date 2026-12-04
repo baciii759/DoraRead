@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { BookOpen, Bookmark, ChevronDown, FileText, FolderOpen, List, MoreHorizontal, Pin, Plus, Search, Settings2, X } from 'lucide-react';
+import { BookOpen, Bookmark, ChevronDown, FilePlus2, FileText, FolderOpen, List, MoreHorizontal, Pin, Plus, Search, Settings2, X } from 'lucide-react';
 import type { Anchor, Bookmark as SavedBookmark, Heading, ReaderDocument, Recent } from '../types';
 import { IconButton } from './UI';
 import FloatingMenu from './FloatingMenu';
 import { isCloud } from '../platform';
 import { usePanelFocus } from '../lib/mobile';
+import { modifierKey } from '../platform';
 
 interface Props {
   recents: Recent[]; document?: ReaderDocument; headings: Heading[]; activeHeading: string;
-  libraryActive?: boolean; onLibrary: () => void; onOpen: () => void; onRecent: (path: string) => void; onPin: (path: string) => void;
+  libraryActive?: boolean; onLibrary: () => void; onOpen: () => void; onCreate: () => void; onRecent: (path: string) => void; onPin: (path: string) => void;
   onRemove: (path: string) => void; onHeading: (id: string) => void; onBookmark: (anchor: Anchor) => void;
   onDeleteBookmark: (bookmark: SavedBookmark) => void; onSettings: () => void; onGuide: () => void;
   mobileSection?: 'library' | 'outline'; hidden?: boolean; onClose?: () => void;
@@ -43,7 +44,10 @@ export default function Sidebar(props: Props) {
   return <aside ref={panelRef} id="file-navigation" hidden={props.hidden} tabIndex={props.mobileSection ? -1 : undefined} role={props.mobileSection ? 'dialog' : undefined} aria-modal={props.mobileSection && !props.hidden ? true : undefined} className={`sidebar ${props.mobileSection ? `mobile-${props.mobileSection}` : ''}`} aria-label={props.mobileSection === 'outline' ? '目录与书签' : '文件与目录'}>
     {props.mobileSection && <div className="mobile-panel-heading"><h2>{props.mobileSection === 'outline' ? '目录与书签' : '我的书库'}</h2><IconButton label="关闭文件面板" onClick={props.onClose}><X size={20}/></IconButton></div>}
     <button type="button" className="library-heading" aria-label="查看所有文档" aria-pressed={!!props.libraryActive} onClick={props.onLibrary}><span><BookOpen size={16}/> 我的书库</span><span className="tiny-badge">{isCloud ? '云端' : '本地'}</span></button>
-    <button className="open-file-button" onClick={props.onOpen}><Plus size={17}/><span>打开 Markdown / PDF</span><kbd>⌘ O</kbd></button>
+    <div className="library-file-actions">
+      <button className="open-file-button new-document-button" onClick={props.onCreate}><FilePlus2 size={17}/><span>新建 Markdown 文档</span><kbd>{modifierKey} N</kbd></button>
+      <button className="open-file-button" onClick={props.onOpen}><Plus size={17}/><span>打开 Markdown / PDF</span><kbd>{modifierKey} O</kbd></button>
+    </div>
     <label className="library-search"><Search size={14}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="查找最近文件" aria-label="查找最近文件"/>{query && <button aria-label="清空文件搜索" onClick={() => setQuery('')}><X size={12}/></button>}</label>
     <div className="section-caption"><span>最近阅读</span><span>{props.recents.length.toString().padStart(2, '0')}</span></div>
     <div className="recent-files">

@@ -154,6 +154,10 @@ export function createCloudBridge(native?: Native): Native {
   const bridge: Native = {
     cloud: true,
     async listDocuments() { return (await request<{documents: LibraryDocument[]}>('/api/documents')).documents; },
+    async createDocument(title) {
+      const result = await mutate<{ document: ReaderDocument; recents: Recent[] }>('/api/documents', 'POST', { title });
+      return { document: remember(result.document), recents: result.recents };
+    },
     async bootstrap() {
       const value = await request<Bootstrap>('/api/bootstrap');
       if (unsent.size) { value.warning = '有批注尚未同步，草稿已在这台设备保留。网络恢复后会重试；内容冲突需要重新检查。'; value.unsynced = true; }

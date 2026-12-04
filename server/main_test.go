@@ -138,6 +138,40 @@ func TestFileVersionAndStateMergePersistAcrossRestart(t *testing.T) {
 		t.Fatal("file not durable")
 	}
 }
+
+func TestCreateDocumentUsesTitleAndAvoidsNameCollisions(t *testing.T) {
+	s := testServer(t)
+	w := call(t, s, "POST", "/api/documents", Object{"title": "项目笔记"}, true)
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	var first Object
+	if err := json.Unmarshal(w.Body.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	doc := first["document"].(Object)
+	if doc["name"] != "项目笔记.md" || doc["content"] != "# 项目笔记\n\n" {
+		t.Fatalf("unexpected document: %#v", doc)
+	}
+	recents := first["recents"].([]any)
+	if len(recents) != 1 || recents[0].(Object)["path"] != doc["path"] || recents[0].(Object)["title"] != "项目笔记" {
+		t.Fatalf("new document missing from recents: %#v", recents)
+	}
+	w = call(t, s, "POST", "/api/documents", Object{"title": "项目笔记.md"}, true)
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	var second Object
+	_ = json.Unmarshal(w.Body.Bytes(), &second)
+	if name := second["document"].(Object)["name"]; name != "项目笔记 2.md" {
+		t.Fatalf("duplicate title was not disambiguated: %v", name)
+	}
+	for _, title := range []string{"", "../逃逸", "a/b", "名称\n换行"} {
+		if w := call(t, s, "POST", "/api/documents", Object{"title": title}, true); w.Code != 400 {
+			t.Fatalf("invalid title %q returned %d: %s", title, w.Code, w.Body.String())
+		}
+	}
+}
 func TestAssetTraversalAndProtectedAccess(t *testing.T) {
 	s := testServer(t)
 	d, e := s.importDocument(Import{Name: "a.md", Content: "# Test"})

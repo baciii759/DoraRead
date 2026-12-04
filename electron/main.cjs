@@ -76,7 +76,7 @@ function makeMenu() {
   const item = (label, accelerator, command) => ({ label, accelerator, click: () => send(command) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'DoraRead', submenu: [{ role: 'about', label: '关于 DoraRead' }, { type: 'separator' }, item('阅读设置…', 'CmdOrCtrl+,', 'settings'), { type: 'separator' }, { role: 'hide', label: '隐藏 DoraRead' }, { role: 'hideOthers', label: '隐藏其他' }, { role: 'unhide', label: '显示全部' }, { type: 'separator' }, { role: 'quit', label: '退出 DoraRead' }] }] : []),
-    { label: '文件', submenu: [item('打开文件…', 'CmdOrCtrl+O', 'open'), item('关闭标签页', 'CmdOrCtrl+W', 'close-tab'), { type: 'separator' }, item('保存修改', 'CmdOrCtrl+S', 'save'), item('另存为…', 'CmdOrCtrl+Shift+S', 'save-as'), { type: 'separator' }, item('导出 PDF…', 'CmdOrCtrl+Shift+E', 'export-pdf'), item('导出 HTML…', undefined, 'export-html'), item('导出批注…', undefined, 'export-annotations'), item('导入批注…', undefined, 'import-annotations'), { type: 'separator' }, item('打印…', 'CmdOrCtrl+P', 'print')] },
+    { label: '文件', submenu: [item('新建文档…', 'CmdOrCtrl+N', 'new-document'), item('打开文件…', 'CmdOrCtrl+O', 'open'), item('关闭标签页', 'CmdOrCtrl+W', 'close-tab'), { type: 'separator' }, item('保存修改', 'CmdOrCtrl+S', 'save'), item('另存为…', 'CmdOrCtrl+Shift+S', 'save-as'), { type: 'separator' }, item('导出 PDF…', 'CmdOrCtrl+Shift+E', 'export-pdf'), item('导出 HTML…', undefined, 'export-html'), item('导出批注…', undefined, 'export-annotations'), item('导入批注…', undefined, 'import-annotations'), { type: 'separator' }, item('打印…', 'CmdOrCtrl+P', 'print')] },
     { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }, { type: 'separator' }, item('查找…', 'CmdOrCtrl+F', 'find'), item('添加评论', 'CmdOrCtrl+Shift+M', 'comment')] },
     { label: '阅读', submenu: [item('显示 / 隐藏侧栏', 'CmdOrCtrl+\\', 'sidebar'), item('显示 / 隐藏评论', 'CmdOrCtrl+Shift+C', 'comments'), item('专注阅读', 'CmdOrCtrl+Shift+F', 'focus'), item('查看 / 编辑源文', 'CmdOrCtrl+E', 'source'), item('放大文字', 'CmdOrCtrl+=', 'zoom-in'), item('缩小文字', 'CmdOrCtrl+-', 'zoom-out'), item('重置字号', 'CmdOrCtrl+0', 'zoom-reset'), { type: 'separator' }, { role: 'togglefullscreen', label: '进入全屏' }] },
     { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'zoom', label: '缩放' }, { role: 'front', label: '全部置于前面' }] },
@@ -171,7 +171,32 @@ function registerIPC() {
     document.state = store.document(document.path);
     return { document, recents: store.state.recents };
   });
+  handle('create-document', async title => {
+    const value = typeof title === 'string' ? title.trim() : '';
+    if (!value || Buffer.byteLength(value) > 240) throw new Error('请输入 1 到 240 字节的文档名称');
+    const name = value.replace(/\.(md|markdown|mdown|mkd|txt)$/i, '').trim();
+    const clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/[. ]+$/, '').trim();
+    if (!clean) throw new Error('请输入 1 到 240 字节的文档名称');
+    const result = await dialog.showSaveDialog(win, {
+      title: '新建 Markdown 文档',
+      defaultPath: path.join(app.getPath('documents'), clean.slice(0, 120) + '.md'),
+      filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
+    });
+    if (result.canceled) return null;
+    const output = /\.(md|markdown|mdown|mkd)$/i.test(result.filePath) ? result.filePath : result.filePath + '.md';
+    await fsp.writeFile(output, '# ' + clean + '\n\n', 'utf8');
+    const document = await readDocument(output);
+    return { document, recents: store.state.recents };
+  });
   handle('copy', text => { if (typeof text === 'string') clipboard.writeText(text); return true; });
+  handle('window-control', action => {
+    if (!win) return false;
+    if (action === 'minimize') win.minimize();
+    else if (action === 'maximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+    else if (action === 'close') win.close();
+    else throw new Error('不支持的窗口操作');
+    return true;
+  });
   handle('external', async input => { const url = new URL(input); if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) throw new Error('不支持打开这个链接'); await shell.openExternal(url.href); });
   handle('reveal', file => { known(file); shell.showItemInFolder(file); });
   handle('import-annotations', async file => {
@@ -229,8 +254,8 @@ function registerIPC() {
 async function createWindow() {
   win = new BrowserWindow({
     width: 1480, height: 950, minWidth: 920, minHeight: 620, show: false,
-    title: 'DoraRead', backgroundColor: '#f7f8f6', titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 22, y: 23 },
+    title: 'DoraRead', backgroundColor: '#f7f8f6',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 22, y: 23 } } : process.platform === 'win32' ? { frame: false } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: cloudOrigin ? ['--folio-cloud'] : [] },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

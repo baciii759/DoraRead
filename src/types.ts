@@ -39,6 +39,7 @@ declare global {
   interface Window {
     folio: {
       cloud?: boolean;
+      platform?: 'darwin' | 'win32' | 'linux' | string;
       collectAssets?(path: string): Promise<{ path: string; data: string }[]>;
       localLinks?(): Promise<Record<string, { path: string; version: string }>>;
       linkLocal?(cloudPath: string, path: string, version: string): Promise<boolean>;
@@ -46,6 +47,7 @@ declare global {
       openBrowserFiles?(files: File[]): Promise<OpenResult>;
       onRemoteChange?(callback: (value: RemoteSnapshot) => void): () => void;
       listDocuments(): Promise<LibraryDocument[]>;
+      createDocument(title: string): Promise<{ document: ReaderDocument; recents: Recent[] } | null>;
       bootstrap(): Promise<Bootstrap>;
       pendingFiles(): Promise<string[]>;
       open(): Promise<OpenResult>;
@@ -65,6 +67,7 @@ declare global {
       reveal(path: string): Promise<void>;
       external(url: string): Promise<void>;
       copy(text: string): Promise<boolean>;
+      windowControl?(action: 'minimize' | 'maximize' | 'close'): Promise<boolean>;
       pathForFile(file: File): string;
       onCommand(callback: (command: string) => void): () => void;
       onFiles(callback: (result: OpenResult) => void): () => void;
