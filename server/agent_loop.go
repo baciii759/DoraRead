@@ -184,12 +184,6 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request) {
 		aiError(w, err)
 		return
 	}
-	if action == "edit" && len(input.AttachmentIDs) > 0 {
-		err = fail(400, "文档修改暂不支持随消息发送附件，请移除附件后再修改文档")
-		trace.finish("", err)
-		aiError(w, err)
-		return
-	}
 	if action == "edit" && input.EditorDirty {
 		err = fail(409, "源文有未保存的修改，请先保存后再让 AI 修改文档")
 		trace.finish("", err)
