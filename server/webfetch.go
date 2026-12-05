@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,12 +28,13 @@ const (
 )
 
 var (
-	webURLPattern   = regexp.MustCompile(`https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+`)
-	webIntent       = regexp.MustCompile(`(?i)这个链接|该链接|链接内容|这个页面|该页面|网页|打开|浏览|访问|看一下|看看|browse|open (the|this) (link|page)|fetch`)
-	webPageFetcher  = fetchWebPage
-	webSkipTags     = map[string]bool{"script": true, "style": true, "noscript": true, "svg": true, "template": true, "iframe": true, "canvas": true}
-	webBlockTags    = map[string]bool{"p": true, "div": true, "section": true, "article": true, "header": true, "footer": true, "main": true, "aside": true, "nav": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "tr": true, "br": true, "pre": true, "blockquote": true, "table": true, "ul": true, "ol": true}
-	webPageCache    = struct {
+	webURLPattern  = regexp.MustCompile(`https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+`)
+	webIntent      = regexp.MustCompile(`(?i)这个链接|该链接|链接内容|这个页面|该页面|网页|打开|浏览|访问|看一下|看看|browse|open (the|this) (link|page)|fetch`)
+	webPageFetcher = fetchWebPage
+	webJSONScript  = regexp.MustCompile(`(?is)<script\b[^>]*\btype\s*=\s*(?:["']application/(?:ld\+)?json[^"']*["']|application/(?:ld\+)?json)[^>]*>(.*?)</script>`)
+	webSkipTags    = map[string]bool{"script": true, "style": true, "noscript": true, "svg": true, "template": true, "iframe": true, "canvas": true}
+	webBlockTags   = map[string]bool{"p": true, "div": true, "section": true, "article": true, "header": true, "footer": true, "main": true, "aside": true, "nav": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "tr": true, "br": true, "pre": true, "blockquote": true, "table": true, "ul": true, "ol": true}
+	webPageCache   = struct {
 		sync.Mutex
 		items map[string]webCacheItem
 	}{items: map[string]webCacheItem{}}
@@ -227,24 +227,13 @@ func fetchWebPage(ctx context.Context, raw string) (webPage, error) {
 }
 
 func fetchWebPageUncached(ctx context.Context, parsed *url.URL) (webPage, error) {
-	if owner, repo, ok := githubRepo(parsed); ok {
-		if page, err := fetchGitHubReadme(ctx, owner, repo); err == nil {
-			page.Host = parsed.Host
-			return page, nil
-		}
-	}
-	if owner, repo, ok := giteeRepo(parsed); ok {
-		if page, err := fetchGiteeReadme(ctx, owner, repo); err == nil {
-			page.Host = parsed.Host
-			return page, nil
-		}
-	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return webPage{}, err
 	}
-	request.Header.Set("User-Agent", "Mozilla/5.0 (compatible; DoraRead/1.0)")
-	request.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5")
+	request.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5")
+	request.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	response, err := webHTTPClient().Do(request)
 	if err != nil {
 		return webPage{}, err
@@ -264,6 +253,11 @@ func fetchWebPageUncached(ctx context.Context, parsed *url.URL) (webPage, error)
 	title, text := "", string(raw)
 	if strings.Contains(kind, "html") || strings.Contains(string(raw[:min(len(raw), 512)]), "<html") {
 		title, text = htmlToText(string(raw))
+		if embedded := extractEmbeddedPageContent(string(raw), text); embedded != "" {
+			embedded = limitTextBytes(embedded, maxWebPageBytes/2)
+			const embeddedPrefix = "\n\n页面内嵌数据（随页面渲染加载）：\n"
+			text = limitTextBytes(text, maxWebPageBytes-len(embedded)-len(embeddedPrefix)) + embeddedPrefix + embedded
+		}
 	}
 	if strings.TrimSpace(text) == "" {
 		return webPage{}, errors.New("页面没有可读取的文本")
@@ -272,88 +266,6 @@ func fetchWebPageUncached(ctx context.Context, parsed *url.URL) (webPage, error)
 		title = parsed.Host + parsed.Path
 	}
 	return webPage{Title: title, Text: limitTextBytes(text, maxWebPageBytes)}, nil
-}
-
-func githubRepo(parsed *url.URL) (string, string, bool) {
-	if parsed.Host != "github.com" && parsed.Host != "www.github.com" {
-		return "", "", false
-	}
-	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", false
-	}
-	return parts[0], strings.TrimSuffix(parts[1], ".git"), true
-}
-
-func giteeRepo(parsed *url.URL) (string, string, bool) {
-	if parsed.Host != "gitee.com" && parsed.Host != "www.gitee.com" {
-		return "", "", false
-	}
-	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", false
-	}
-	return parts[0], strings.TrimSuffix(parts[1], ".git"), true
-}
-
-func fetchGitHubReadme(ctx context.Context, owner, repo string) (webPage, error) {
-	target := "https://api.github.com/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/readme"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return webPage{}, err
-	}
-	request.Header.Set("Accept", "application/vnd.github.raw")
-	request.Header.Set("User-Agent", "DoraRead/1.0")
-	if token := strings.TrimSpace(os.Getenv("FOLIO_GITHUB_TOKEN")); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	response, err := webHTTPClient().Do(request)
-	if err != nil {
-		return webPage{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return webPage{}, fmt.Errorf("GitHub README HTTP %d", response.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxWebResponseBytes))
-	if err != nil {
-		return webPage{}, err
-	}
-	text := limitTextBytes(string(raw), maxWebPageBytes)
-	return webPage{Title: owner + "/" + repo + " README", Text: text}, nil
-}
-
-func fetchGiteeReadme(ctx context.Context, owner, repo string) (webPage, error) {
-	target := "https://gitee.com/api/v5/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/readme"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return webPage{}, err
-	}
-	request.Header.Set("User-Agent", "DoraRead/1.0")
-	response, err := webHTTPClient().Do(request)
-	if err != nil {
-		return webPage{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return webPage{}, fmt.Errorf("Gitee README HTTP %d", response.StatusCode)
-	}
-	var payload struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
-	}
-	if err = json.NewDecoder(io.LimitReader(response.Body, maxWebResponseBytes)).Decode(&payload); err != nil {
-		return webPage{}, err
-	}
-	decoded, err := base64.StdEncoding.DecodeString(payload.Content)
-	if err != nil {
-		return webPage{}, err
-	}
-	title := owner + "/" + repo + " README"
-	if payload.Name != "" {
-		title = owner + "/" + repo + " " + payload.Name
-	}
-	return webPage{Title: title, Text: limitTextBytes(string(decoded), maxWebPageBytes)}, nil
 }
 
 func htmlToText(raw string) (string, string) {
@@ -454,4 +366,253 @@ func normalizeWebText(value string) string {
 		cleaned = append(cleaned, line)
 	}
 	return strings.TrimSpace(strings.Join(cleaned, "\n"))
+}
+
+const (
+	maxEmbeddedLines = 320
+	maxEmbeddedTexts = 6
+)
+
+var (
+	embeddedLabelKeys = []string{"name", "title", "label", "heading", "displayName", "fullName", "path", "text"}
+	embeddedTextKeys  = []string{"articleBody", "body", "content", "text", "description", "summary", "abstract", "readme"}
+)
+
+type embeddedBlock struct {
+	heading string
+	lines   []string
+	list    bool
+}
+
+type embeddedPageData struct {
+	blocks  []embeddedBlock
+	seen    map[string]bool
+	visible string
+	nodes   int
+	lines   int
+	texts   int
+}
+
+// extractEmbeddedPageContent reads the structured data modern frontends embed in
+// application/json script tags. It is not tied to any specific site: lists of
+// named entries and long text fields are surfaced so JavaScript-rendered pages
+// (repo file trees, dashboards, article apps) contribute their visible content.
+func extractEmbeddedPageContent(raw, visible string) string {
+	collector := &embeddedPageData{seen: map[string]bool{}, visible: visible}
+	for _, match := range webJSONScript.FindAllStringSubmatch(raw, 12) {
+		body := strings.TrimSpace(match[1])
+		if len(body) < 16 || len(body) > maxWebResponseBytes {
+			continue
+		}
+		var value any
+		if err := json.Unmarshal([]byte(body), &value); err != nil {
+			if err = json.Unmarshal([]byte(html.UnescapeString(body)), &value); err != nil {
+				continue
+			}
+		}
+		collector.walk(value, 0)
+		if collector.lines >= maxEmbeddedLines || collector.nodes > 40000 {
+			break
+		}
+	}
+	if len(collector.blocks) == 0 {
+		return ""
+	}
+	sort.SliceStable(collector.blocks, func(i, j int) bool {
+		return len(collector.blocks[i].lines) > len(collector.blocks[j].lines)
+	})
+	var out strings.Builder
+	for _, block := range collector.blocks {
+		if out.Len() > 0 {
+			out.WriteString("\n")
+		}
+		out.WriteString(block.heading)
+		out.WriteString("\n")
+		for _, line := range block.lines {
+			if block.list {
+				out.WriteString("- ")
+			}
+			out.WriteString(line)
+			out.WriteString("\n")
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+func (c *embeddedPageData) walk(value any, depth int) {
+	if depth > 16 || c.nodes > 40000 || c.lines >= maxEmbeddedLines {
+		return
+	}
+	c.nodes++
+	switch node := value.(type) {
+	case map[string]any:
+		c.addLongText(node)
+		keys := make([]string, 0, len(node))
+		for key := range node {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			c.walk(node[key], depth+1)
+		}
+	case []any:
+		if !c.addList(node) {
+			for _, item := range node {
+				c.walk(item, depth+1)
+			}
+		}
+	}
+}
+
+func (c *embeddedPageData) addLongText(node map[string]any) {
+	if c.texts >= maxEmbeddedTexts {
+		return
+	}
+	for _, key := range embeddedTextKeys {
+		raw, ok := node[key].(string)
+		if !ok {
+			continue
+		}
+		text, ok := cleanEmbeddedText(raw)
+		if !ok {
+			continue
+		}
+		sample := limitTextBytes(text, 60)
+		if c.seen[sample] || strings.Contains(c.visible, sample) {
+			continue
+		}
+		c.seen[sample] = true
+		c.texts++
+		c.blocks = append(c.blocks, embeddedBlock{heading: "页面文本：", lines: []string{text}})
+		if c.texts >= maxEmbeddedTexts {
+			return
+		}
+	}
+}
+
+func (c *embeddedPageData) addList(items []any) bool {
+	if len(items) < 3 || c.lines >= maxEmbeddedLines {
+		return false
+	}
+	lines := make([]string, 0, len(items))
+	labeled, stateful := 0, 0
+	for _, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		label := embeddedLabel(object)
+		if label == "" {
+			continue
+		}
+		labeled++
+		if embeddedStateful(object) {
+			stateful++
+		}
+		line := label
+		if embeddedDirectory(object) {
+			line += "/"
+		}
+		if summary := embeddedSummary(object); summary != "" {
+			line += " — " + summary
+		}
+		if len(line) > 180 {
+			line = limitTextBytes(line, 180)
+		}
+		lines = append(lines, line)
+	}
+	if labeled < 3 || labeled*2 < len(items) || stateful*2 > labeled {
+		return false
+	}
+	unique := make([]string, 0, len(lines))
+	local := map[string]bool{}
+	for _, line := range lines {
+		if local[line] || c.seen[line] {
+			continue
+		}
+		local[line] = true
+		unique = append(unique, line)
+	}
+	if len(unique) < 3 {
+		return false
+	}
+	if remaining := maxEmbeddedLines - c.lines; len(unique) > remaining {
+		unique = unique[:remaining]
+	}
+	for _, line := range unique {
+		c.seen[line] = true
+	}
+	c.lines += len(unique)
+	c.blocks = append(c.blocks, embeddedBlock{heading: fmt.Sprintf("页面列表（%d 项）：", labeled), lines: unique, list: true})
+	return true
+}
+
+func embeddedLabel(object map[string]any) string {
+	for _, key := range embeddedLabelKeys {
+		value, ok := object[key].(string)
+		if !ok {
+			continue
+		}
+		value = strings.Join(strings.Fields(value), " ")
+		if value == "" || len(value) > 120 || strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
+			continue
+		}
+		return value
+	}
+	return ""
+}
+
+func embeddedDirectory(object map[string]any) bool {
+	for _, key := range []string{"contentType", "type", "kind"} {
+		value, ok := object[key].(string)
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(value) {
+		case "directory", "dir", "folder", "tree":
+			return true
+		}
+	}
+	return false
+}
+
+func embeddedSummary(object map[string]any) string {
+	for _, key := range []string{"description", "summary"} {
+		value, ok := object[key].(string)
+		if !ok {
+			continue
+		}
+		value = strings.Join(strings.Fields(value), " ")
+		if len(value) >= 8 && len(value) <= 120 {
+			return value
+		}
+	}
+	return ""
+}
+
+func embeddedStateful(object map[string]any) bool {
+	for _, key := range []string{"enabled", "subscribed", "selected", "checked", "disabled"} {
+		if _, ok := object[key].(bool); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanEmbeddedText(raw string) (string, bool) {
+	if len(raw) < 60 || len(raw) > 12000 {
+		return "", false
+	}
+	if strings.Contains(raw, "</") || strings.Contains(raw, "<div") || strings.Contains(raw, "<p ") {
+		_, raw = htmlToText(raw)
+	}
+	raw = normalizeWebText(raw)
+	if len(raw) < 40 || len(raw) > 8000 {
+		return "", false
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return "", false
+	}
+	return raw, true
 }

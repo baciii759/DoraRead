@@ -71,3 +71,39 @@ func TestWebPageContentIsInjectedIntoPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractEmbeddedPageContentSurfacesRenderedLists(t *testing.T) {
+	raw := `<!doctype html><html><body>
+<article>项目介绍</article>
+<script type="application/json" data-target="react-app.embeddedData">{"payload":{"tree":{"items":[{"name":".github","path":".github","contentType":"directory"},{"name":"internal","path":"internal","contentType":"directory"},{"name":"README.md","path":"README.md","contentType":"file"}]},"watch":{"items":[{"name":"Issue","enabled":true},{"name":"Pull request","enabled":false},{"name":"Discussions","enabled":true}]}}}</script>
+</body></html>`
+	got := extractEmbeddedPageContent(raw, "项目介绍")
+	for _, want := range []string{"页面列表（3 项）", "- .github/", "- internal/", "- README.md"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("embedded content is missing %q: %s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"Issue", "Pull request", "Discussions"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("stateful UI list leaked %q: %s", unwanted, got)
+		}
+	}
+}
+
+func TestExtractEmbeddedPageContentIncludesArticleText(t *testing.T) {
+	body := strings.Repeat("这是页面脚本里的正文。", 8)
+	raw := `<!doctype html><html><body><script type="application/ld+json">{"article":{"body":"` + body + `"}}</script></body></html>`
+	if got := extractEmbeddedPageContent(raw, "页面可见文本"); !strings.Contains(got, body) {
+		t.Fatalf("article body was not extracted: %s", got)
+	}
+	if got := extractEmbeddedPageContent(raw, body); got != "" {
+		t.Fatalf("visible text was duplicated: %s", got)
+	}
+}
+
+func TestExtractEmbeddedPageContentIgnoresBrokenScripts(t *testing.T) {
+	raw := `<!doctype html><html><body><script type="application/json">{"payload":</script></body></html>`
+	if got := extractEmbeddedPageContent(raw, "正文"); got != "" {
+		t.Fatalf("broken script produced content: %s", got)
+	}
+}
