@@ -105,15 +105,11 @@ func configureDoraEval() (*DoraEvalService, error) {
 	if token := strings.TrimSpace(os.Getenv("DORAEVAL_API_TOKEN")); token != "" {
 		headers["Authorization"] = "Bearer " + token
 	}
-	version := strings.TrimSpace(appVersion)
-	if buildCommit != "" && buildCommit != "dev" {
-		version += "+" + buildCommit
-	}
 	client := doraeval.NewClient(doraeval.Options{
 		BaseURL:      strings.TrimRight(baseURL, "/"),
 		ProjectID:    projectID,
 		ServiceName:  "folio-reader",
-		AgentVersion: version,
+		AgentVersion: doraAgentVersion(),
 		Transport:    doraeval.TransportOTLP,
 		Timeout:      doraResourceHTTPClient,
 		CacheTTL:     cacheTTL,
@@ -135,6 +131,20 @@ func configureDoraEval() (*DoraEvalService, error) {
 		cacheTTL:    cacheTTL,
 		traceAsync:  true,
 	}, nil
+}
+
+// The release identity already carries run number and short commit, and the
+// trace list uses this string as a label. Keep it free of the "+" separators
+// and of the duplicated full commit hash.
+func doraAgentVersion() string {
+	value := strings.TrimSpace(appVersion)
+	if value == "" {
+		value = "dev"
+	}
+	if value == "dev" && buildCommit != "" && buildCommit != "dev" {
+		return "dev-" + buildCommit[:min(7, len(buildCommit))]
+	}
+	return strings.ReplaceAll(value, "+", "-")
 }
 
 func envOrDefault(name, fallback string) string {
