@@ -501,7 +501,7 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
-	if len(input.MCPIDs) > 0 {
+	if len(input.MCPIDs) > 0 || preparedHasWebContext(prepared) {
 		if !streamStarted {
 			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store, no-transform")

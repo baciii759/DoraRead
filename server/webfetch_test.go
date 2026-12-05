@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -105,5 +108,96 @@ func TestExtractEmbeddedPageContentIgnoresBrokenScripts(t *testing.T) {
 	raw := `<!doctype html><html><body><script type="application/json">{"payload":</script></body></html>`
 	if got := extractEmbeddedPageContent(raw, "正文"); got != "" {
 		t.Fatalf("broken script produced content: %s", got)
+	}
+}
+
+func TestExtractWebLinksPrioritizesMainContent(t *testing.T) {
+	raw := `<!doctype html><html><body>
+<nav><a href="/pricing">Pricing</a><a href="/docs">Docs</a></nav>
+<main>
+<a href="/repo/blob/main/tools.go">tools.go</a>
+<a href="/repo/blob/main/tools_test.go">tools_test.go</a>
+<a href="/repo/blob/main/logo.png">logo</a>
+<a href="https://example.org/guide">Guide</a>
+</main>
+<footer><a href="/privacy">Privacy</a></footer>
+</body></html>`
+	base, _ := url.Parse("https://github.com/repo/tree/main/tools")
+	links := extractWebLinks(raw, base)
+	text := formatWebLinks(links)
+	for _, want := range []string{
+		"tools.go — https://github.com/repo/blob/main/tools.go",
+		"tools_test.go — https://github.com/repo/blob/main/tools_test.go",
+		"Guide — https://example.org/guide",
+		"Pricing — https://github.com/pricing",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("links are missing %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "logo.png") {
+		t.Fatalf("asset link was included: %s", text)
+	}
+	if strings.Index(text, "tools.go") > strings.Index(text, "Pricing") {
+		t.Fatalf("main content links should come before navigation: %s", text)
+	}
+}
+
+func TestCallWebFetchToolRejectsCredentials(t *testing.T) {
+	if _, err := callWebFetchTool(context.Background(), Object{"url": "https://user:secret@example.com/page"}); err == nil || !strings.Contains(err.Error(), "账号或密码") {
+		t.Fatalf("credential URL was accepted: %v", err)
+	}
+}
+
+func TestAgentFollowsPageLinksWithWebTool(t *testing.T) {
+	previous := webPageFetcher
+	defer func() { webPageFetcher = previous }()
+	var fetches atomic.Int32
+	webPageFetcher = func(_ context.Context, raw string) (webPage, error) {
+		fetches.Add(1)
+		switch raw {
+		case "https://example.com/dir":
+			return webPage{URL: raw, Host: "example.com", Title: "目录", Text: "目录页只列出了文件名。\n页面链接：\n- file.go — https://example.com/file.go"}, nil
+		case "https://example.com/file.go":
+			return webPage{URL: raw, Host: "example.com", Title: "file.go", Text: "FILE_CONTENT_MARKER package demo"}, nil
+		default:
+			return webPage{}, fmt.Errorf("unexpected URL %s", raw)
+		}
+	}
+	var planned atomic.Int32
+	finalPrompt := ""
+	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		format, _ := body["format"].(map[string]any)
+		prompt, _ := body["prompt"].(string)
+		switch format["name"] {
+		case "agent_route":
+			writeAgentRouteDecision(w, "answer")
+		case "mcp_tool_decision":
+			if planned.Add(1) == 1 {
+				writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/file.go"}`, Reason: "打开目录里的文件"})
+			} else {
+				writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "内容已足够"})
+			}
+		default:
+			finalPrompt = prompt
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: delta\ndata: {\"text\":\"FILE_CONTENT_MARKER answer\"}\n\nevent: done\ndata: {}\n\n")
+		}
+	})
+	input["question"] = "打开 https://example.com/dir 继续查看 file.go 的内容"
+	response := call(t, s, "POST", "/api/ai/agent", input, true)
+	if response.Code != 200 || strings.Contains(response.Body.String(), "event: error") {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "event: tool") {
+		t.Fatalf("web tool activity was not streamed: %s", response.Body.String())
+	}
+	if !strings.Contains(finalPrompt, "FILE_CONTENT_MARKER") {
+		t.Fatalf("follow-up page content missing from final prompt")
+	}
+	if fetches.Load() != 2 {
+		t.Fatalf("fetches = %d, want 2", fetches.Load())
 	}
 }

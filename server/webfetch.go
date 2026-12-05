@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/baciii759/DoraEval/sdk/go/doraeval"
+	nethtml "golang.org/x/net/html"
 )
 
 const (
@@ -25,6 +27,8 @@ const (
 	maxWebPageBytes     = 48 << 10
 	maxWebTotalBytes    = 120 << 10
 	maxWebResponseBytes = 3 << 20
+	maxWebLinksBytes    = 8 << 10
+	maxWebEmbeddedBytes = 16 << 10
 )
 
 var (
@@ -253,10 +257,26 @@ func fetchWebPageUncached(ctx context.Context, parsed *url.URL) (webPage, error)
 	title, text := "", string(raw)
 	if strings.Contains(kind, "html") || strings.Contains(string(raw[:min(len(raw), 512)]), "<html") {
 		title, text = htmlToText(string(raw))
-		if embedded := extractEmbeddedPageContent(string(raw), text); embedded != "" {
-			embedded = limitTextBytes(embedded, maxWebPageBytes/2)
-			const embeddedPrefix = "\n\n页面内嵌数据（随页面渲染加载）：\n"
-			text = limitTextBytes(text, maxWebPageBytes-len(embedded)-len(embeddedPrefix)) + embeddedPrefix + embedded
+		linkText := limitTextBytes(formatWebLinks(extractWebLinks(string(raw), parsed)), maxWebLinksBytes)
+		embedded := limitTextBytes(extractEmbeddedPageContent(string(raw), text), maxWebEmbeddedBytes)
+		const linkPrefix = "\n\n页面链接（可用 fetch_web_page 继续打开）：\n"
+		const embeddedPrefix = "\n\n页面内嵌数据（随页面渲染加载）：\n"
+		budget := maxWebPageBytes
+		if linkText != "" {
+			budget -= len(linkPrefix) + len(linkText)
+		}
+		if embedded != "" {
+			budget -= len(embeddedPrefix) + len(embedded)
+		}
+		if budget < 0 {
+			budget = 0
+		}
+		text = limitTextBytes(text, budget)
+		if linkText != "" {
+			text += linkPrefix + linkText
+		}
+		if embedded != "" {
+			text += embeddedPrefix + embedded
 		}
 	}
 	if strings.TrimSpace(text) == "" {
@@ -615,4 +635,173 @@ func cleanEmbeddedText(raw string) (string, bool) {
 		return "", false
 	}
 	return raw, true
+}
+
+type webPageLink struct {
+	Text    string
+	URL     string
+	Primary bool
+}
+
+func extractWebLinks(raw string, base *url.URL) []webPageLink {
+	doc, err := nethtml.Parse(strings.NewReader(raw))
+	if err != nil || doc == nil {
+		return nil
+	}
+	if baseHref := webBaseHref(doc); baseHref != "" {
+		if resolved, resolveErr := base.Parse(baseHref); resolveErr == nil {
+			base = resolved
+		}
+	}
+	links := []webPageLink{}
+	seen := map[string]bool{}
+	var walk func(*nethtml.Node, bool, bool)
+	walk = func(node *nethtml.Node, chrome, primary bool) {
+		if node.Type == nethtml.ElementNode {
+			switch node.Data {
+			case "nav", "header", "footer", "aside":
+				chrome = true
+			case "main", "article":
+				primary = true
+			}
+		}
+		if node.Type == nethtml.ElementNode && node.Data == "a" {
+			if link, ok := newWebPageLink(node, base); ok && !seen[link.URL] {
+				seen[link.URL] = true
+				link.Primary = primary && !chrome
+				links = append(links, link)
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child, chrome, primary)
+		}
+	}
+	walk(doc, false, false)
+	hasPrimary := false
+	for _, link := range links {
+		if link.Primary {
+			hasPrimary = true
+			break
+		}
+	}
+	if !hasPrimary {
+		for index := range links {
+			links[index].Primary = true
+		}
+	}
+	return links
+}
+
+func webBaseHref(node *nethtml.Node) string {
+	if node.Type == nethtml.ElementNode && node.Data == "base" {
+		for _, attr := range node.Attr {
+			if attr.Key == "href" {
+				return attr.Val
+			}
+		}
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if value := webBaseHref(child); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func newWebPageLink(node *nethtml.Node, base *url.URL) (webPageLink, bool) {
+	href := ""
+	for _, attr := range node.Attr {
+		if attr.Key == "href" {
+			href = strings.TrimSpace(attr.Val)
+			break
+		}
+	}
+	if href == "" || strings.HasPrefix(href, "#") {
+		return webPageLink{}, false
+	}
+	lower := strings.ToLower(href)
+	for _, prefix := range []string{"javascript:", "mailto:", "tel:", "data:", "blob:"} {
+		if strings.HasPrefix(lower, prefix) {
+			return webPageLink{}, false
+		}
+	}
+	ref, err := url.Parse(href)
+	if err != nil {
+		return webPageLink{}, false
+	}
+	resolved := base.ResolveReference(ref)
+	if resolved.Scheme != "http" && resolved.Scheme != "https" {
+		return webPageLink{}, false
+	}
+	if resolved.Host == "" || resolved.User != nil || webAssetPath(resolved.Path) {
+		return webPageLink{}, false
+	}
+	resolved.Fragment, resolved.RawFragment = "", ""
+	if resolved.String() == base.String() {
+		return webPageLink{}, false
+	}
+	label := webNodeText(node)
+	if label == "" {
+		label = strings.TrimSpace(resolved.Path)
+	}
+	if label == "" || len(label) > 120 {
+		return webPageLink{}, false
+	}
+	return webPageLink{Text: label, URL: resolved.String()}, true
+}
+
+func webNodeText(node *nethtml.Node) string {
+	var out strings.Builder
+	var walk func(*nethtml.Node)
+	walk = func(current *nethtml.Node) {
+		if current.Type == nethtml.TextNode {
+			out.WriteString(current.Data)
+			return
+		}
+		if current.Type == nethtml.ElementNode {
+			switch current.Data {
+			case "script", "style", "svg", "noscript":
+				return
+			}
+		}
+		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(node)
+	return strings.Join(strings.Fields(html.UnescapeString(out.String())), " ")
+}
+
+func webAssetPath(value string) bool {
+	switch strings.ToLower(path.Ext(value)) {
+	case ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".bmp", ".ico",
+		".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4", ".webm", ".mov", ".mp3", ".wav", ".ogg", ".flac",
+		".zip", ".tar", ".gz", ".tgz", ".rar", ".7z", ".exe", ".dmg", ".apk", ".pdf":
+		return true
+	}
+	return false
+}
+
+func formatWebLinks(links []webPageLink) string {
+	const maxLinks = 120
+	primary := make([]string, 0, len(links))
+	secondary := make([]string, 0, len(links))
+	seen := map[string]bool{}
+	for _, link := range links {
+		if seen[link.URL] {
+			continue
+		}
+		seen[link.URL] = true
+		line := "- " + link.Text + " — " + link.URL
+		if link.Primary {
+			primary = append(primary, line)
+		} else {
+			secondary = append(secondary, line)
+		}
+	}
+	lines := append(primary, secondary...)
+	if len(lines) > maxLinks {
+		lines = lines[:maxLinks]
+	}
+	return strings.Join(lines, "\n")
 }

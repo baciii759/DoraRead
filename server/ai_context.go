@@ -80,6 +80,7 @@ type preparedAnswer struct {
 	Files        []attachmentBlob
 	Plan         *ContextPlan
 	RawHistory   []contextTurn
+	Pages        []webPage
 }
 type contextRequest struct {
 	Input        AIInput
@@ -587,7 +588,7 @@ func (s *Server) prepareAnswerContext(ctx context.Context, input AIInput, trace 
 			return nil, err
 		}
 	}
-	return &preparedAnswer{Render: request.Render, Input: input, Prompt: request.Render(planned), Instructions: instructions, Files: providerFiles(files), Plan: plan, RawHistory: history}, nil
+	return &preparedAnswer{Render: request.Render, Input: input, Prompt: request.Render(planned), Instructions: instructions, Files: providerFiles(files), Plan: plan, RawHistory: history, Pages: pages}, nil
 }
 
 // Archives are forwarded as extracted text instead of an opaque binary part.

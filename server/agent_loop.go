@@ -197,7 +197,7 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "edit" {
-		if len(input.MCPIDs) > 0 {
+		if len(input.MCPIDs) > 0 || preparedHasWebContext(prepared) {
 			ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 			defer cancel()
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(490 * time.Second))
