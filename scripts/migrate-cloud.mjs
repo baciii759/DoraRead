@@ -7,14 +7,14 @@ import { cloudEndpoint } from './cloud-endpoint.mjs';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const endpoint = await cloudEndpoint();
-const userData = process.env.FOLIO_MIGRATION_DATA || path.join(process.env.HOME, 'Library/Application Support/墨读 Folio');
+const userData = process.env.DORAREAD_MIGRATION_DATA || process.env.FOLIO_MIGRATION_DATA || path.join(process.env.HOME, 'Library/Application Support/DoraRead');
 const credentials = JSON.parse(await fs.readFile(path.join(project, 'private/cloud-account.json'), 'utf8'));
-const login = await fetch(endpoint + '/api/login', { method: 'POST', headers: { 'X-Folio-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) });
+const login = await fetch(endpoint + '/api/login', { method: 'POST', headers: { 'X-DoraRead-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) });
 if (!login.ok) throw new Error('无法登录云端资料库');
-const cookie = login.headers.getSetCookie().find(value => value.startsWith('folio_session='))?.split(';')[0];
+const cookie = login.headers.getSetCookie().find(value => value.startsWith('doraread_session='))?.split(';')[0];
 if (!cookie) throw new Error('登录未返回有效会话');
 async function api(url, method = 'GET', value) {
-  const response = await fetch(endpoint + url, { method, headers: { Cookie: cookie, 'X-Folio-Request': '1', 'X-Folio-Device': 'migration', ...(value === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: value === undefined ? undefined : JSON.stringify(value) });
+  const response = await fetch(endpoint + url, { method, headers: { Cookie: cookie, 'X-DoraRead-Request': '1', 'X-DoraRead-Device': 'migration', ...(value === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: value === undefined ? undefined : JSON.stringify(value) });
   const result = await response.json(); if (!response.ok) throw new Error(result.error || '迁移请求失败'); return result;
 }
 const libraryFile = path.join(userData, 'library.json');
@@ -60,5 +60,5 @@ const manifest = { endpoint, completedAt: new Date().toISOString(), backup, reco
 await fs.writeFile(path.join(project, 'private/cloud-migration.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
 const localFiles = Object.fromEntries(records.filter(record => !record.localPath.includes('/app.asar/')).map(record => [record.cloudPath, { path: record.localPath, version: record.version }]));
 await fs.writeFile(path.join(userData, 'cloud.json'), JSON.stringify({ url: endpoint, localFiles }, null, 2), { mode: 0o600 });
-await fs.writeFile(path.join(userData, 'cloud-auth.json'), JSON.stringify({ token: cookie.slice('folio_session='.length) }), { mode: 0o600 });
+await fs.writeFile(path.join(userData, 'cloud-auth.json'), JSON.stringify({ token: cookie.slice('doraread_session='.length) }), { mode: 0o600 });
 console.log(JSON.stringify({ endpoint, backup, documents: records.length, comments: records.reduce((sum, r) => sum + r.comments, 0), bookmarks: records.reduce((sum, r) => sum + r.bookmarks, 0), verified: true }, null, 2));

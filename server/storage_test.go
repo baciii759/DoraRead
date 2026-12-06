@@ -15,7 +15,7 @@ import (
 func legacyFixture(t *testing.T) (string, Library, map[string][]byte) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := makeAccount(dir, "reader", "a-long-test-password-for-folio"); err != nil {
+	if err := makeAccount(dir, "reader", "a-long-test-password-for-doraread"); err != nil {
 		t.Fatal(err)
 	}
 	id := "00112233445566778899aabbccddeeff"
@@ -91,6 +91,38 @@ func TestMigrateAllVersionsAndStateThenUseDatabaseOnly(t *testing.T) {
 	}
 	if err := restarted.validateLibrary(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyDatabaseMigratesWithoutLosingCommittedData(t *testing.T) {
+	dir := t.TempDir()
+	legacy, err := openDatabase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = legacy.Exec("INSERT INTO library_state(id, metadata) VALUES (1, ?)", `{"version":2}`); err != nil {
+		t.Fatal(err)
+	}
+	if err = legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(filepath.Join(dir, "doraread.db"), filepath.Join(dir, "folio.db")); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var metadata string
+	if err = db.QueryRow("SELECT metadata FROM library_state WHERE id=1").Scan(&metadata); err != nil || metadata != `{"version":2}` {
+		t.Fatalf("legacy rows were not migrated: %q %v", metadata, err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "doraread.db")); err != nil {
+		t.Fatal("new database was not created", err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "folio.db")); err != nil {
+		t.Fatal("legacy database must remain as a rollback source", err)
 	}
 }
 

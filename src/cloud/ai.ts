@@ -55,11 +55,11 @@ export type SupplementStreamEvent =
 export async function streamSupplement(input: SupplementRequest, signal: AbortSignal, onEvent: (event: SupplementStreamEvent) => void): Promise<SupplementPreview> {
   const response = await fetch('/api/ai/supplement', {
     method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-DoraRead-Request': '1' },
     body: JSON.stringify({ ...input, stream: true }),
   });
   if (!response.ok) {
-    if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
+    if (response.status === 401) window.dispatchEvent(new Event('doraread-login-required'));
     const value = await response.json().catch(() => ({}));
     throw new Error(value.error || ([502, 503, 504].includes(response.status) ? '服务正在重启或暂时不可用，请稍后重试' : '服务暂时无法连接'));
   }
@@ -124,11 +124,11 @@ export type DocumentEditStreamEvent =
 export async function streamDocumentEdit(input: DocumentEditRequest, signal: AbortSignal, onEvent: (event: DocumentEditStreamEvent) => void): Promise<DocumentEditPreview> {
   const response = await fetch('/api/ai/edit', {
     method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-DoraRead-Request': '1' },
     body: JSON.stringify({ ...input, stream: true }),
   });
   if (!response.ok) {
-    if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
+    if (response.status === 401) window.dispatchEvent(new Event('doraread-login-required'));
     const value = await response.json().catch(() => ({}));
     throw new Error(value.error || ([502, 503, 504].includes(response.status) ? '服务正在重启或暂时不可用，请稍后重试' : '文档修改暂时无法连接'));
   }
@@ -219,13 +219,13 @@ export async function streamAgentTurn(input: AgentTurnRequest, signal: AbortSign
   const { context } = input;
   const response = await fetch('/api/ai/agent', {
     method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-DoraRead-Request': '1' },
     body: JSON.stringify(contextRequest(input)),
   });
-  const traceId = response.headers.get('X-Folio-Trace-ID');
+  const traceId = response.headers.get('X-DoraRead-Trace-ID');
   if (traceId) onEvent({ type: 'trace', traceId });
   if (!response.ok) {
-    if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
+    if (response.status === 401) window.dispatchEvent(new Event('doraread-login-required'));
     const value = await response.json().catch(() => ({}));
     throw new Error(value.error || ([502, 503, 504].includes(response.status) ? 'Agent 服务正在重启或暂时不可用，请稍后重试' : 'Agent 暂时无法完成这次操作'));
   }
@@ -290,12 +290,12 @@ export interface ChatPage { turns: ChatTurn[]; hasMore: boolean; sequence: numbe
 export async function streamAnswer(context: AIContext, question: string, model: string, reasoningEffort: string, history: AITurn[], signal: AbortSignal, onDelta: (text: string) => void, onReasoning: ((text: string) => void) | undefined, skillIds: string[] = [], attachmentIds: string[] = [], options: { mcpIds?: string[]; onTool?: (activity: MCPActivity) => void; turnId?: string; pendingTurns?: ChatTurn[]; truncateHistory?: boolean; onTrace?: (traceId: string) => void; onContext?: (plan: ContextPlan) => void } = {}): Promise<ChatUsage | undefined> {
   const response = await fetch('/api/ai/ask', {
     method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-DoraRead-Request': '1' },
     body: JSON.stringify(contextRequest({ context, question, model, reasoningEffort, history, skillIds, attachmentIds, mcpIds: options.mcpIds, turnId: options.turnId, pendingTurns: options.pendingTurns, truncateHistory: options.truncateHistory })),
   });
-  const traceId = response.headers.get('X-Folio-Trace-ID'); if (traceId) options.onTrace?.(traceId);
+  const traceId = response.headers.get('X-DoraRead-Trace-ID'); if (traceId) options.onTrace?.(traceId);
   if (!response.ok) {
-    if (response.status === 401) window.dispatchEvent(new Event('folio-login-required'));
+    if (response.status === 401) window.dispatchEvent(new Event('doraread-login-required'));
     const error = await response.json().catch(() => ({})); throw new Error(error.error || '暂时无法完成提问');
   }
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw new Error('回答格式无法读取');

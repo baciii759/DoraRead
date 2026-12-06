@@ -14,7 +14,7 @@ const quoteA = '概率用于描述不确定性。';
 const quoteB = '抽样用于从概率分布中选取结果。';
 const original = `# 侧栏阅读\n\n## 基础\n\n### 1. 什么是概率？\n\n${quoteA}\n\n${Array.from({ length: 24 }, (_, i) => `第 ${i+1} 段用于保留阅读空间。`.repeat(5)).join('\n\n')}\n\n### 2. 什么是抽样？\n\n${quoteB}\n\n仅全文模式发送的背景事实。\n`;
 async function api(page, route, method = 'GET', data) {
- const response = await page.request.fetch(origin + route, { method, data, headers: { 'X-Folio-Request': '1', 'X-Folio-Device': await page.evaluate(() => localStorage.getItem('folio-device')) || 'default' } });
+ const response = await page.request.fetch(origin + route, { method, data, headers: { 'X-DoraRead-Request': '1', 'X-DoraRead-Device': await page.evaluate(() => localStorage.getItem('doraread-device')) || 'default' } });
  expect(response.ok()).toBe(true); return response.json();
 }
 function zipFixture(files) {
@@ -42,7 +42,7 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
    if (complete) { await expect(chat(page).locator('.chat-turn-status').last()).toHaveText('回答完成'); }
   }
   test.beforeAll(async () => {
-   directory = await mkdtemp(path.join(tmpdir(), 'folio-chat-'));
+   directory = await mkdtemp(path.join(tmpdir(), 'doraread-chat-'));
    upstream = createServer(async (req, res) => {
     if (req.url === '/api/models') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ default_model: 'test-model', models: ['test-model', 'other-model'], model_details: {'test-model':{label:'Fixture model',context_label:'1M',context_window:1048576,reasoning_effort:['low','high']}} })); return; }
     let body = ''; for await (const chunk of req) body += chunk;
@@ -61,15 +61,15 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) {
     res.end('event: reasoning\ndata: {"text":"已核对相关上下文。"}\n\nevent: delta\ndata: '+JSON.stringify({ text: '逐步解释：'+question+'。\n\n这是一条可供补充的回答。' })+'\n\nevent: done\ndata: {"usage":{"input_tokens":4096,"cached_tokens":3072,"output_tokens":128}}\n\n');
    });
    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-   const initialized = spawnSync(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-folio' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
-   service = spawn(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-origin', origin, '-listen', '127.0.0.1:4394', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, FOLIO_AI_BRIDGE: 'http://127.0.0.1:'+upstream.address().port }, stdio: 'ignore' });
+   const initialized = spawnSync(path.join(project, 'deploy/doraread-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-doraread' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
+   service = spawn(path.join(project, 'deploy/doraread-server-local'), ['-data', path.join(directory, 'data'), '-origin', origin, '-listen', '127.0.0.1:4394', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, DORAREAD_AI_BRIDGE: 'http://127.0.0.1:'+upstream.address().port }, stdio: 'ignore' });
    await expect.poll(async () => { try { return (await fetch(origin+'/api/health')).status; } catch { return 0; } }).toBe(200);
    const frozen = process.platform === 'darwin' && Number(release().split('.')[0]) <= 23;
    browser = engine.includes('Chrome') ? await chromium.launch({ channel: 'chrome', headless: true }) : frozen ? await compatibleWebkit.launch({ executablePath: webkit.executablePath(), headless: true }) : await webkit.launch({ headless: true });
    context = await browser.newContext(engine.includes('mobile') ? { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } } : { viewport: { width: 1480, height: 950 } });
    page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
    if (engine.includes('WebKit') && frozen) Object.defineProperty(Object.getPrototypeOf(page.locator('body')), '_apiName', { value: 'Locator' });
-   await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-folio'); await page.getByRole('button', { name: '进入阅读空间' }).click(); await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
+   await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-doraread'); await page.getByRole('button', { name: '进入阅读空间' }).click(); await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
    const imported = await api(page, '/api/documents/import', 'POST', { name: '侧栏阅读.md', content: original }); docPath = imported.path;
    await api(page, '/api/session', 'PUT', { paths: [docPath], active: docPath }); await api(page, '/api/prefs', 'PATCH', { theme: 'dark' }); await reloadPage(); await expect(page.locator('.reader-container .markdown-body h1')).toHaveText('侧栏阅读');
    const peerContext = await browser.newContext({ viewport: { width: 1480, height: 950 } }); await peerContext.addCookies(await context.cookies()); peer = await peerContext.newPage(); await peer.goto(origin);

@@ -1,4 +1,4 @@
-module folio/openai-cvm-service
+module doraread/openai-cvm-service
 
 go 1.26.0
 

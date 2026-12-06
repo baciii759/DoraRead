@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,9 +20,14 @@ type blobKey struct {
 }
 
 func openDatabase(data string) (*sql.DB, error) {
-	file, err := filepath.Abs(filepath.Join(data, "folio.db"))
+	file, err := filepath.Abs(filepath.Join(data, "doraread.db"))
 	if err != nil {
 		return nil, err
+	}
+	if _, statErr := os.Stat(file); os.IsNotExist(statErr) {
+		if err := migrateLegacyDatabase(filepath.Join(data, "folio.db"), file); err != nil {
+			return nil, err
+		}
 	}
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -106,6 +112,69 @@ PRAGMA user_version = 1;
 		return fail(err)
 	}
 	return db, nil
+}
+
+// migrateLegacyDatabase checkpoints the old WAL before taking a private copy,
+// so the rename cannot strand committed pages in a leftover -wal file.
+func migrateLegacyDatabase(source, destination string) error {
+	if _, err := os.Stat(source); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if _, err := os.Stat(destination); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	databasePath := filepath.ToSlash(source)
+	if !strings.HasPrefix(databasePath, "/") {
+		databasePath = "/" + databasePath
+	}
+	u := url.URL{Scheme: "file", Path: databasePath}
+	query := url.Values{}
+	query.Add("_pragma", "busy_timeout(5000)")
+	query.Add("_pragma", "journal_mode(WAL)")
+	u.RawQuery = query.Encode()
+	legacy, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return err
+	}
+	defer legacy.Close()
+	legacy.SetMaxOpenConns(1)
+	if _, err = legacy.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return fmt.Errorf("checkpoint legacy database: %w", err)
+	}
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	temporary := destination + ".migrating"
+	output, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		_ = output.Close()
+		_ = os.Remove(temporary)
+	}
+	if _, err = io.Copy(output, input); err == nil {
+		err = output.Sync()
+	}
+	if closeErr := output.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		cleanup()
+		return err
+	}
+	if err = os.Rename(temporary, destination); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 // The manifest, all document states and new bodies commit in one transaction.

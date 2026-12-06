@@ -44,6 +44,52 @@ func newDoraFixture() *doraFixture {
 	}
 }
 
+func TestDoraEvalIdentifiersRemainCompatible(t *testing.T) {
+	if doraServiceName != "folio-reader" || doraTraceTag != "folio-reader" {
+		t.Fatal("DoraEval service identity changed and would split historical traces")
+	}
+	traces := map[string]string{
+		"agent":      doraTraceAgent,
+		"ask":        doraTraceAsk,
+		"edit":       doraTraceEdit,
+		"supplement": doraTraceSupplement,
+		"turn_id":    doraAttributeTurnID,
+		"path":       doraAttributePath,
+		"version":    doraAttributeVersion,
+	}
+	wantTraces := map[string]string{
+		"agent":      "FolioReaderAgent",
+		"ask":        "FolioReaderAsk",
+		"edit":       "FolioDocumentEdit",
+		"supplement": "FolioDocumentSupplement",
+		"turn_id":    "folio.turn_id",
+		"path":       "folio.document_path",
+		"version":    "folio.document_version",
+	}
+	for name, value := range wantTraces {
+		if traces[name] != value {
+			t.Fatalf("%s DoraEval identifier changed: %s", name, traces[name])
+		}
+	}
+	slugs := map[doraPromptKind]string{
+		doraPromptReader:     defaultDoraPromptSlug,
+		doraPromptRoute:      doraRoutePromptSlug,
+		doraPromptEdit:       doraEditPromptSlug,
+		doraPromptSupplement: doraSupplementPromptSlug,
+	}
+	want := map[doraPromptKind]string{
+		doraPromptReader:     "folio-reader-system",
+		doraPromptRoute:      "folio-agent-route",
+		doraPromptEdit:       "folio-document-edit",
+		doraPromptSupplement: "folio-supplement",
+	}
+	for kind, slug := range want {
+		if slugs[kind] != slug {
+			t.Fatalf("%s prompt slug changed: %s", kind, slugs[kind])
+		}
+	}
+}
+
 func (f *doraFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

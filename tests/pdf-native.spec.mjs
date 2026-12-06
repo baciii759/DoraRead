@@ -10,7 +10,7 @@ test('native PDF import, original export and catalog work with an isolated profi
  const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),directory=await mkdtemp(path.join(tmpdir(),'doraread-native-pdf-')),source=path.join(directory,'阅读.pdf'),output=path.join(directory,'原件副本.pdf');let app;const errors=[];
  try{
   await writeFile(source,testPDF());
-  app=await electron.launch({args:[project],env:{...process.env,FOLIO_ALLOW_MULTIPLE:'1',FOLIO_DATA_DIR:path.join(directory,'data')}});const page=await app.firstWindow();page.on('pageerror',error=>errors.push(error.message));
+  app=await electron.launch({args:[project],env:{...process.env,DORAREAD_ALLOW_MULTIPLE:'1',DORAREAD_DATA_DIR:path.join(directory,'data')}});const page=await app.firstWindow();page.on('pageerror',error=>errors.push(error.message));
   await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
   await app.evaluate(({dialog},source)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[source]});},source);
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('command','open'));
@@ -18,7 +18,7 @@ test('native PDF import, original export and catalog work with an isolated profi
   await app.evaluate(({dialog},output)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:output});},output);
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('command','export-pdf'));
   await expect.poll(async()=>{try{return(await readFile(output)).equals(testPDF());}catch{return false;}}).toBe(true);
-  await page.evaluate(async source=>{await window.folio.removeRecent(source);},source);
+  await page.evaluate(async source=>{await window.doraread.removeRecent(source);},source);
   await page.getByRole('button',{name:'查看所有文档',exact:true}).click();
   await expect(page.getByRole('region',{name:'全部文档'}).getByRole('button',{name:'阅读 阅读.pdf',exact:true})).toBeVisible();
   expect((await readFile(source)).equals(testPDF())).toBe(true);expect(errors).toEqual([]);

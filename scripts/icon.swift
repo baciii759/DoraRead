@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let iconset = base.appendingPathComponent("public/Folio.iconset")
+let iconset = base.appendingPathComponent("public/DoraRead.iconset")
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
 func drawIcon(_ size: Int) -> Data {

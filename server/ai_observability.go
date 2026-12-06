@@ -41,12 +41,12 @@ func withCallTrace(ctx context.Context, trace *aiTrace, span *aiTraceSpan, stage
 func (s *Server) traceInput(w http.ResponseWriter, name string, input AIInput) *aiTrace {
 	trace := s.startAITrace(name, input.Question, input.SessionID)
 	if trace != nil && trace.trace != nil {
-		trace.trace.Attributes["folio.turn_id"] = input.TurnID
+		trace.trace.Attributes[doraAttributeTurnID] = input.TurnID
 		trace.trace.Attributes["doraeval.call.request"] = input
-		trace.trace.Attributes["folio.document_path"] = input.Path
-		trace.trace.Attributes["folio.document_version"] = input.Version
+		trace.trace.Attributes[doraAttributePath] = input.Path
+		trace.trace.Attributes[doraAttributeVersion] = input.Version
 		trace.trace.Attributes["context.policy_version"] = contextPolicyVersion
-		w.Header().Set("X-Folio-Trace-ID", trace.trace.ID)
+		w.Header().Set("X-DoraRead-Trace-ID", trace.trace.ID)
 	}
 	return trace
 }
@@ -87,7 +87,7 @@ func (e *upstreamCallError) Diagnostics() any {
 
 // Diagnostics emitted by a private bridge are recorded through the SDK and
 // removed before any SSE reaches a browser. No error/context log is stored in
-// the Folio database.
+// the DoraRead database.
 type diagnosticBody struct {
 	body             io.ReadCloser
 	reader           *bufio.Reader
@@ -251,7 +251,7 @@ func (s *Server) loadTurnContext(ctx context.Context, path, sessionID, turnID st
 		if record.Trace.SessionID != "" && record.Trace.SessionID != session.ID {
 			continue
 		}
-		if value, ok := record.Trace.Metadata["folio.document_path"].(string); ok && value != "cloud:"+doc.ID {
+		if value, ok := record.Trace.Metadata[doraAttributePath].(string); ok && value != "cloud:"+doc.ID {
 			continue
 		}
 		logs = append(logs, record)

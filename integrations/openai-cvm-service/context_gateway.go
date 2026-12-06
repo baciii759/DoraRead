@@ -129,7 +129,7 @@ func diagnosticPayload(value any) any {
 	return doraeval.Redact(scrub(value))
 }
 func writeDiagnostic(w http.ResponseWriter, stage string, payload any) {
-	if w.Header().Get("X-Folio-Diagnostics") == "1" {
+	if w.Header().Get("X-DoraRead-Diagnostics") == "1" {
 		_ = writeEvent(w, "diagnostic", map[string]any{"stage": stage, "payload": diagnosticPayload(payload), "time": time.Now().UTC()})
 	}
 }
@@ -141,8 +141,8 @@ func (s *Service) tryContextRequest(w http.ResponseWriter, r *http.Request, body
 	if r.Method != http.MethodPost {
 		return false
 	}
-	if r.Header.Get("X-Folio-Diagnostics") == "1" {
-		w.Header().Set("X-Folio-Diagnostics", "1")
+	if r.Header.Get("X-DoraRead-Diagnostics") == "1" {
+		w.Header().Set("X-DoraRead-Diagnostics", "1")
 	}
 	if r.URL.Path == "/api/tokens" {
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -184,8 +184,8 @@ func (s *Service) tryContextRequest(w http.ResponseWriter, r *http.Request, body
 		}
 		return false
 	}
-	if r.Header.Get("X-Folio-Diagnostics") == "1" {
-		w.Header().Set("X-Folio-Diagnostics", "1")
+	if r.Header.Get("X-DoraRead-Diagnostics") == "1" {
+		w.Header().Set("X-DoraRead-Diagnostics", "1")
 	}
 	s.serveCompatible(w, r, input, *provider)
 	return true

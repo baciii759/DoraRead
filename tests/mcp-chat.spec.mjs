@@ -32,8 +32,8 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`MCP
    else {expect(body.prompt).toContain('Fixture MCP fact:');text='根据 MCP 资料：使用稳定的前缀。';}
    res.writeHead(200,{'Content-Type':'text/event-stream'});res.end('event: delta\ndata: '+JSON.stringify({text})+'\n\nevent: done\ndata: {}\n\n');
   });await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
-  const binary=path.join(project,'deploy/folio-server-local');expect(spawnSync(binary,['-data',directory,'-init'],{input:JSON.stringify({username:'reader',password:'mcp-fixture-password'})}).status).toBe(0);
-  service=spawn(binary,['-data',directory,'-origin',origin,'-listen','127.0.0.1:4405','-static',path.join(project,'dist'),'-examples',path.join(project,'examples')],{env:{...process.env,DORAEVAL_BASE_URL:'',FOLIO_AI_BRIDGE:'http://127.0.0.1:'+upstream.address().port},stdio:'ignore'});
+  const binary=path.join(project,'deploy/doraread-server-local');expect(spawnSync(binary,['-data',directory,'-init'],{input:JSON.stringify({username:'reader',password:'mcp-fixture-password'})}).status).toBe(0);
+  service=spawn(binary,['-data',directory,'-origin',origin,'-listen','127.0.0.1:4405','-static',path.join(project,'dist'),'-examples',path.join(project,'examples')],{env:{...process.env,DORAEVAL_BASE_URL:'',DORAREAD_AI_BRIDGE:'http://127.0.0.1:'+upstream.address().port},stdio:'ignore'});
   await expect.poll(async()=>{try{return(await fetch(origin+'/api/health')).status;}catch{return 0;}}).toBe(200);
   const frozen=process.platform==='darwin'&&Number(release().split('.')[0])<=23;
   browser=engine.includes('Chrome')?await chromium.launch({channel:'chrome',headless:true}):frozen?await compatibleWebkit.launch({executablePath:webkit.executablePath(),headless:true}):await webkit.launch({headless:true});

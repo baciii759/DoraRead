@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownWideNarrow, BookOpen, FilePlus2, FileText, Loader2, MessageSquare, Plus, Search, X } from 'lucide-react';
 import type { LibraryDocument } from '../types';
-import { folio } from '../platform';
+import { doraread } from '../platform';
 import { StyledSelect } from './UI';
 
 export default function Library({ onOpen, onCreate, onRead }: { onOpen: () => void; onCreate: () => void; onRead: (path: string) => void }) {
@@ -9,10 +9,10 @@ export default function Library({ onOpen, onCreate, onRead }: { onOpen: () => vo
   const [query, setQuery] = useState(''), [kind, setKind] = useState('all'), [sort, setSort] = useState('opened'), [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true; setLoading(true); setError('');
-    void folio.listDocuments().then(value => { if (active) setDocuments(value); }).catch(error => { if (active) setError((error as Error).message); }).finally(() => { if (active) setLoading(false); });
+    void doraread.listDocuments().then(value => { if (active) setDocuments(value); }).catch(error => { if (active) setError((error as Error).message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [revision]);
-  useEffect(() => folio.onRemoteChange?.(() => setRevision(value => value + 1)), []);
+  useEffect(() => doraread.onRemoteChange?.(() => setRevision(value => value + 1)), []);
   const visible = useMemo(() => {
     const text = query.trim().toLocaleLowerCase();
     return documents.filter(item => (kind === 'all' || (item.kind === 'pdf' ? 'pdf' : 'markdown') === kind) && (!text || (item.name + ' ' + item.title).toLocaleLowerCase().includes(text))).sort((a, b) => sort === 'name' ? a.title.localeCompare(b.title, 'zh-CN') : sort === 'modified' ? b.modifiedAt - a.modifiedAt || a.title.localeCompare(b.title) : (b.openedAt || 0) - (a.openedAt || 0) || b.modifiedAt - a.modifiedAt);

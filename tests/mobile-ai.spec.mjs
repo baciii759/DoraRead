@@ -42,7 +42,7 @@ for (const engine of ['Chrome', 'WebKit']) {
     let cancellations = 0;
     const nav = name => page.locator('.mobile-navigation').getByRole('button', { name, exact: true });
     test.beforeAll(async () => {
-      directory = await mkdtemp(path.join(tmpdir(), 'folio-mobile-'));
+      directory = await mkdtemp(path.join(tmpdir(), 'doraread-mobile-'));
       upstream = createServer(async (req, res) => {
         if (req.url === '/api/models') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ default_model: 'test-model', models: ['test-model', 'other-model'] })); return; }
         let body = ''; for await (const chunk of req) body += chunk;
@@ -57,8 +57,8 @@ for (const engine of ['Chrome', 'WebKit']) {
         setTimeout(() => res.end('event: delta\ndata: ' + JSON.stringify({ text: `模型 ${input.model} 给出的具体补充。` }) + '\n\nevent: done\ndata: {}\n\n'), 40);
       });
       await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-      const initialized = spawnSync(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-folio' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
-      service = spawn(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-origin', origin, '-listen', '127.0.0.1:4390', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, FOLIO_AI_BRIDGE: 'http://127.0.0.1:' + upstream.address().port }, stdio: 'ignore' });
+      const initialized = spawnSync(path.join(project, 'deploy/doraread-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-doraread' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
+      service = spawn(path.join(project, 'deploy/doraread-server-local'), ['-data', path.join(directory, 'data'), '-origin', origin, '-listen', '127.0.0.1:4390', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, DORAREAD_AI_BRIDGE: 'http://127.0.0.1:' + upstream.address().port }, stdio: 'ignore' });
       await expect.poll(async () => { try { return (await fetch(origin + '/api/health')).status; } catch { return 0; } }).toBe(200);
       // macOS 14 receives a frozen engine; its protocol requires the compatible driver.
       const frozenWebkit = process.platform === 'darwin' && Number(release().split('.')[0]) <= 23;
@@ -76,7 +76,7 @@ for (const engine of ['Chrome', 'WebKit']) {
     });
 
     test('opens files through the mobile library and keeps navigation and wide content within the screen', async () => {
-      await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-folio'); await page.getByRole('button', { name: '进入阅读空间' }).tap();
+      await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-doraread'); await page.getByRole('button', { name: '进入阅读空间' }).tap();
       await expect(page.locator('.markdown-body h1')).toBeVisible(); await expect(page.locator('.sidebar')).toBeHidden(); await expect(page.locator('.comments-panel')).toBeHidden();
       await nav('书库').tap(); await expect(page.getByRole('dialog', { name: '文件与目录' })).toBeVisible();
       const file = path.join(directory, '移动阅读.md');
@@ -117,7 +117,7 @@ for (const engine of ['Chrome', 'WebKit']) {
       await expect(page.locator('.ai-answer')).toContainText('具体补充'); await page.getByRole('button', { name: '加入源文草稿', exact: true }).tap();
       await expect(page.getByRole('textbox', { name: 'Markdown 源文', exact: true })).toHaveValue(/## 阅读补充/); await page.locator('.source-heading').getByRole('button', { name: '保存', exact: true }).tap();
       await expect(peer.locator('.reader-container .markdown-body')).toContainText('模型 other-model 给出的具体补充。'); await nav('阅读').tap();
-      await page.screenshot({ path: testInfo.outputPath(`folio-mobile-${engine.toLowerCase()}.png`), scale: 'css', animations: 'disabled' });
+      await page.screenshot({ path: testInfo.outputPath(`doraread-mobile-${engine.toLowerCase()}.png`), scale: 'css', animations: 'disabled' });
     });
 
     test('stops generation and restores partial answers, with accessible controls in a short viewport', async () => {

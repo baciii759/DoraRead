@@ -38,7 +38,7 @@ export function contextRequest(input: AgentTurnRequest): ContextRequest {
 }
 export async function previewContext(input: ContextRequest, details: boolean, signal: AbortSignal): Promise<ContextPlan> {
   const response = await fetch('/api/ai/context/preview', { method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-Folio-Request': '1' }, body: JSON.stringify({ ...input, contextDetails: details }) });
+    headers: { 'Content-Type': 'application/json', 'X-DoraRead-Request': '1' }, body: JSON.stringify({ ...input, contextDetails: details }) });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error || '上下文暂时无法读取');
   return value;

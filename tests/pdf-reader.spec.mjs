@@ -13,7 +13,7 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 for (const engine of ['Chrome desktop', 'WebKit mobile']) test.describe.serial(`PDF reading with ${engine}`, () => {
   let directory, service, upstream, browser, context, page, doc;
   const errors = [], requests = [];
-  async function api(url, method = 'GET', data) { const response = await page.request.fetch(origin + url, { method, data, headers: { 'X-Folio-Request': '1' } }); expect(response.ok()).toBe(true); return response.json(); }
+  async function api(url, method = 'GET', data) { const response = await page.request.fetch(origin + url, { method, data, headers: { 'X-DoraRead-Request': '1' } }); expect(response.ok()).toBe(true); return response.json(); }
   async function library() { if (engine.includes('mobile')) await page.locator('.mobile-navigation').getByRole('button', { name: '书库', exact: true }).click(); }
   test.beforeAll(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'doraread-pdf-'));
@@ -25,9 +25,9 @@ for (const engine of ['Chrome desktop', 'WebKit mobile']) test.describe.serial(`
       const text = body.format?.name === 'agent_route' ? JSON.stringify({ action: 'answer' }) : '针对 PDF 所选文字的回答。';
       res.end('event: delta\ndata: ' + JSON.stringify({ text }) + '\n\nevent: done\ndata: {}\n\n');
     }); await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-    const file = path.join(project, 'deploy/folio-server-local');
+    const file = path.join(project, 'deploy/doraread-server-local');
     const initialized = spawnSync(file, ['-data', directory, '-init'], { input: JSON.stringify({ username: 'reader', password: 'pdf-test-password-only' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
-    service = spawn(file, ['-data', directory, '-origin', origin, '-listen', '127.0.0.1:4404', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, DORAEVAL_BASE_URL: '', FOLIO_AI_BRIDGE: 'http://127.0.0.1:' + upstream.address().port }, stdio: 'ignore' });
+    service = spawn(file, ['-data', directory, '-origin', origin, '-listen', '127.0.0.1:4404', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, DORAEVAL_BASE_URL: '', DORAREAD_AI_BRIDGE: 'http://127.0.0.1:' + upstream.address().port }, stdio: 'ignore' });
     await expect.poll(async () => { try { return (await fetch(origin + '/api/health')).status; } catch { return 0; } }).toBe(200);
     const frozen = process.platform === 'darwin' && Number(release().split('.')[0]) <= 23;
     browser = engine.includes('Chrome') ? await chromium.launch({ channel: 'chrome', headless: true }) : frozen ? await compatibleWebkit.launch({ executablePath: webkit.executablePath(), headless: true }) : await webkit.launch({ headless: true });

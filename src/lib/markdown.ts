@@ -55,7 +55,7 @@ export function renderMarkdown(source: string, assetBase: string): { html: strin
     ALLOW_DATA_ATTR: false,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'textarea', 'video', 'audio'],
     FORBID_ATTR: ['srcset', 'autofocus', 'formaction', 'contenteditable', 'name'],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|folio-asset):|data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml);|[^a-z]|[a-z+.-]+(?:[^a-z+.:\d-]|$))/i,
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|doraread-asset):|data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml);|[^a-z]|[a-z+.-]+(?:[^a-z+.:\d-]|$))/i,
   });
   return { html, headings };
 }

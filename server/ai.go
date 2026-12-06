@@ -252,7 +252,7 @@ func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions,
 	}
 	request.Header.Set("Content-Type", contentType)
 	if state.Trace != nil {
-		request.Header.Set("X-Folio-Diagnostics", "1")
+		request.Header.Set("X-DoraRead-Diagnostics", "1")
 	}
 	client := a.Client
 	if len(files) > 0 {
@@ -264,8 +264,8 @@ func (a *AIBridge) streamMedia(ctx context.Context, model, prompt, instructions,
 	if span != nil && span.trace != nil && span.trace.trace != nil {
 		httpSpan = &aiTraceSpan{trace: span.trace, span: span.trace.trace.StartChildSpan(span.span.ID, doraeval.SpanTool, "AI gateway HTTP", "")}
 		httpSpan.span.SetRequest(Object{"method": "POST", "url": a.URL + "/api/chat", "contentType": contentType, "bodyBytes": len(body), "bodyHash": digest(body)})
-		request.Header.Set("X-Folio-Trace-ID", span.trace.trace.ID)
-		request.Header.Set("X-Folio-Span-ID", httpSpan.span.ID)
+		request.Header.Set("X-DoraRead-Trace-ID", span.trace.trace.ID)
+		request.Header.Set("X-DoraRead-Span-ID", httpSpan.span.ID)
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -315,7 +315,7 @@ func (s *Server) configureAI() error {
 	if err := readJSON(filepath.Join(s.data, "ai.json"), &config); err != nil && !os.IsNotExist(err) {
 		return errors.New("AI bridge configuration unreadable")
 	}
-	if override := os.Getenv("FOLIO_AI_BRIDGE"); override != "" {
+	if override := environment("AI_BRIDGE"); override != "" {
 		config.BridgeURL = override
 	}
 	if config.BridgeURL == "" {
@@ -454,7 +454,7 @@ func (s *Server) serveAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	trace := s.traceInput(w, "FolioReaderAsk", input)
+	trace := s.traceInput(w, doraTraceAsk, input)
 	r = r.WithContext(withCallTrace(r.Context(), trace, nil, "answer", nil))
 	s.serveAnswerWithTrace(w, r, input, trace, false, false)
 }

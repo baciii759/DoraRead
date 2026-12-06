@@ -28,21 +28,21 @@ export async function fileManifest(directory,prefix=''){
 }
 async function build(){
   const pkg=JSON.parse(await fs.readFile(path.join(project,'package.json'),'utf8')),identity=releaseIdentity(process.env,pkg.version);
-  const output=path.resolve(process.env.FOLIO_RELEASE_OUTPUT||path.join(project,'deploy/release'));await fs.mkdir(output,{recursive:true});
-  const staging=await fs.mkdtemp(path.join(os.tmpdir(),'folio-release-build-'));
+  const output=path.resolve(process.env.DORAREAD_RELEASE_OUTPUT||process.env.FOLIO_RELEASE_OUTPUT||path.join(project,'deploy/release'));await fs.mkdir(output,{recursive:true});
+  const staging=await fs.mkdtemp(path.join(os.tmpdir(),'doraread-release-build-'));
   try{
     await copyReleaseTree(path.join(project,'dist'),path.join(staging,'dist'));
     await copyReleaseTree(path.join(project,'examples'),path.join(staging,'examples'));
-    const index=path.join(staging,'dist/index.html'),html=await fs.readFile(index,'utf8');if(!html.includes('<head>'))throw Error('Built HTML has no head element');await fs.writeFile(index,html.replace('<head>',`<head>\n<meta name="folio-build-commit" content="${identity.commit}">`));
+    const index=path.join(staging,'dist/index.html'),html=await fs.readFile(index,'utf8');if(!html.includes('<head>'))throw Error('Built HTML has no head element');await fs.writeFile(index,html.replace('<head>',`<head>\n<meta name="doraread-build-commit" content="${identity.commit}">`));
     await fs.mkdir(path.join(staging,'bin'));
-    const compiler=process.env.FOLIO_GO||'go',flags=`-s -w -X main.appVersion=${identity.version} -X main.buildCommit=${identity.commit}`;
-    for(const [module,target,destination] of [['server','.','folio-server'],['integrations/openai-cvm-service','.','bin/folio-openai'],['integrations/openai-cvm-service','./cmd/refresh-proxy','bin/folio-proxy-refresh']]){
+    const compiler=process.env.DORAREAD_GO||process.env.FOLIO_GO||'go',flags=`-s -w -X main.appVersion=${identity.version} -X main.buildCommit=${identity.commit}`;
+    for(const [module,target,destination] of [['server','.','doraread-server'],['integrations/openai-cvm-service','.','bin/doraread-openai'],['integrations/openai-cvm-service','./cmd/refresh-proxy','bin/doraread-proxy-refresh']]){
       execFileSync(compiler,['build','-buildvcs=false','-trimpath','-ldflags',flags,'-o',path.join(staging,destination),target],{cwd:path.join(project,module),env:{...process.env,CGO_ENABLED:'0',GOOS:'linux',GOARCH:'amd64'},stdio:'inherit'});
     }
     const manifest={...identity,files:await fileManifest(staging)};await fs.writeFile(path.join(staging,'release.json'),JSON.stringify(manifest,null,2));
-    const archive=path.join(output,'folio-release.tar.gz');execFileSync('tar',['--format=ustar','-czf',archive,'-C',staging,'release.json','folio-server','bin','dist','examples'],{env:{...process.env,COPYFILE_DISABLE:'1'},stdio:'inherit'});
+    const archive=path.join(output,'doraread-release.tar.gz');execFileSync('tar',['--format=ustar','-czf',archive,'-C',staging,'release.json','doraread-server','bin','dist','examples'],{env:{...process.env,COPYFILE_DISABLE:'1'},stdio:'inherit'});
     const data=await fs.readFile(archive);if(data.length>128*1024*1024)throw Error('Release artifact exceeds 128 MiB');
-    await fs.writeFile(path.join(output,'artifact.json'),JSON.stringify({artifact:'folio-release.tar.gz',sha256:createHash('sha256').update(data).digest('hex'),bytes:data.length,release:identity},null,2));
+    await fs.writeFile(path.join(output,'artifact.json'),JSON.stringify({artifact:'doraread-release.tar.gz',sha256:createHash('sha256').update(data).digest('hex'),bytes:data.length,release:identity},null,2));
     console.log(JSON.stringify({version:identity.version,commit:identity.commit,files:Object.keys(manifest.files).length,bytes:data.length}));
   }finally{await fs.rm(staging,{recursive:true,force:true});}
 }

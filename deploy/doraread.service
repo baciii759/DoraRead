@@ -1,0 +1,23 @@
+[Unit]
+Description=DoraRead private document library
+After=network.target
+
+[Service]
+Type=simple
+User=doraread
+Group=doraread
+WorkingDirectory=/opt/doraread/current
+EnvironmentFile=/etc/doraread/doraread.env
+ExecStart=/opt/doraread/current/doraread-server -data /var/lib/doraread -static /opt/doraread/current/dist -examples /opt/doraread/current/examples -origin ${DORAREAD_ORIGIN} -listen 127.0.0.1:4387
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=200
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

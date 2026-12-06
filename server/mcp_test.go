@@ -38,7 +38,7 @@ func TestMCPAuthentication(t *testing.T) {
 	if w := mcpPost(t, s, body, map[string]string{"Authorization": "Bearer forged.token"}); w.Code != http.StatusUnauthorized {
 		t.Fatalf("forged bearer token accepted: %d", w.Code)
 	}
-	if w := mcpPost(t, s, body, map[string]string{"Cookie": "folio_session=" + s.sessionCookie()}); w.Code != http.StatusOK {
+	if w := mcpPost(t, s, body, map[string]string{"Cookie": "doraread_session=" + s.sessionCookie()}); w.Code != http.StatusOK {
 		t.Fatalf("cookie-authenticated MCP call failed: %d %s", w.Code, w.Body.String())
 	}
 	token := s.mcpToken()

@@ -9,7 +9,7 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 let directory, file, app, page;
 const errors = [];
 async function launch() {
-  app = await electron.launch({ args: [project], env: { ...process.env, FOLIO_ALLOW_MULTIPLE: '1', FOLIO_DATA_DIR: path.join(directory, 'data') } });
+  app = await electron.launch({ args: [project], env: { ...process.env, DORAREAD_ALLOW_MULTIPLE: '1', DORAREAD_DATA_DIR: path.join(directory, 'data') } });
   page = await app.firstWindow();
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error' && !message.text().includes('Failed to load resource')) console.log('Renderer:', message.text().slice(0, 700)); });
@@ -42,11 +42,11 @@ async function selectText(quote) {
   await expect(page.locator('.selection-toolbar')).toBeVisible();
 }
 
-test.describe.serial('Folio real desktop workflow', () => {
+test.describe.serial('DoraRead real desktop workflow', () => {
   test.beforeAll(async () => {
-    directory = await realpath(await mkdtemp(path.join(tmpdir(), 'folio-desktop-')));
+    directory = await realpath(await mkdtemp(path.join(tmpdir(), 'doraread-desktop-')));
     file = path.join(directory, '阅读测试.md');
-    const markdown = '# 一份值得细读的文档\n\n这是文档的开场。\n\n## 阅读与评论\n\n这一段文字值得留下思考。后面还有新的内容。\n\n第二段有 **加粗** 和 `inline code`。\n\n## 代码与公式\n\n```typescript\nconst reading = "slow";\nconsole.log(reading);\n```\n\n| 项目 | 结果 |\n| --- | --- |\n| 表格 | 正常 |\n\n公式 $E=mc^2$。\n\n```mermaid\nflowchart LR\nA[阅读] --> B[思考]\n```\n\n![本地图片](./picture.svg)\n\n[下一份文档](./第二份.md)\n\n<script>window.FOLIO_XSS = true</script><img src=x onerror="window.FOLIO_XSS=true">\n\n' + Array.from({ length: 30 }, (_, i) => `## 第 ${i + 1} 节\n\n这里是一段用于检验阅读位置恢复的文字。慢慢阅读，细细思考。\n\n`).join('');
+    const markdown = '# 一份值得细读的文档\n\n这是文档的开场。\n\n## 阅读与评论\n\n这一段文字值得留下思考。后面还有新的内容。\n\n第二段有 **加粗** 和 `inline code`。\n\n## 代码与公式\n\n```typescript\nconst reading = "slow";\nconsole.log(reading);\n```\n\n| 项目 | 结果 |\n| --- | --- |\n| 表格 | 正常 |\n\n公式 $E=mc^2$。\n\n```mermaid\nflowchart LR\nA[阅读] --> B[思考]\n```\n\n![本地图片](./picture.svg)\n\n[下一份文档](./第二份.md)\n\n<script>window.DORAREAD_XSS = true</script><img src=x onerror="window.DORAREAD_XSS=true">\n\n' + Array.from({ length: 30 }, (_, i) => `## 第 ${i + 1} 节\n\n这里是一段用于检验阅读位置恢复的文字。慢慢阅读，细细思考。\n\n`).join('');
     await writeFile(file, markdown);
     await writeFile(path.join(directory, '第二份.md'), '# 第二份文档\n\n这是相对链接打开的文档。');
     await writeFile(path.join(directory, 'picture.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><rect width="200" height="60" fill="#cbdabb"/></svg>');
@@ -63,7 +63,7 @@ test.describe.serial('Folio real desktop workflow', () => {
     await expect(page.locator('.code-block .hljs-keyword')).toHaveCount(1);
     await expect(page.locator('.mermaid-source svg')).toHaveCount(1);
     await expect.poll(() => page.locator('.markdown-body img[alt="本地图片"]').evaluate(img => img.complete && img.naturalWidth)).toBe(200);
-    expect(await page.evaluate(() => window.FOLIO_XSS)).toBeUndefined();
+    expect(await page.evaluate(() => window.DORAREAD_XSS)).toBeUndefined();
     expect(await page.locator('.markdown-body').evaluate(root => !!root.querySelector('script,[onerror]'))).toBe(false);
     await expect(page.locator('.recent-file-main', { hasText: '阅读测试' })).toBeVisible();
     expect(await page.evaluate(() => typeof window.require)).toBe('undefined');
@@ -111,7 +111,7 @@ test.describe.serial('Folio real desktop workflow', () => {
   });
 
   test('exports real PDF, HTML, and portable annotations, and imports idempotently', async () => {
-    const pdf = path.join(directory, 'output.pdf'), html = path.join(directory, 'output.html'), notes = path.join(directory, 'notes.folio.json');
+    const pdf = path.join(directory, 'output.pdf'), html = path.join(directory, 'output.html'), notes = path.join(directory, 'notes.doraread.json');
     await nativeSave(pdf); await command('export-pdf');
     await expect.poll(async () => { try { return (await readFile(pdf)).subarray(0, 5).toString(); } catch { return ''; } }).toBe('%PDF-');
     await nativeSave(html); await command('export-html');

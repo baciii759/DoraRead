@@ -1,7 +1,7 @@
 import type { PendingDocumentEdit } from './ai';
 
-const storageKey = 'folio-pending-edits';
-const appliedStorageKey = 'folio-applied-edits';
+const storageKey = 'doraread-pending-edits';
+const appliedStorageKey = 'doraread-applied-edits';
 const maxAppliedEdits = 24;
 
 export type AppliedDocumentEdit = PendingDocumentEdit & { appliedAt: number };

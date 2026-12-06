@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Store, emptyDoc, hash, mergeAnnotations, validateDocument, contained } = require('../electron/core.cjs');
-const directory = () => fs.mkdtempSync(path.join(os.tmpdir(), 'folio-unit-'));
+const { Store, emptyDoc, hash, mergeAnnotations, validateDocument, contained, migrateUserDataDirectory } = require('../electron/core.cjs');
+const directory = () => fs.mkdtempSync(path.join(os.tmpdir(), 'doraread-unit-'));
 const thread = () => ({ id: 'thread-1', anchor: { quote: '原文', start: 3, prefix: '前文', suffix: '后文' }, createdAt: 1, resolved: false, messages: [{ id: 'message-1', text: '补充', author: '我', createdAt: 1 }] });
 
 test('the local catalog survives recent removal and keeps PDF reading state', t => {
@@ -77,4 +77,19 @@ test('directory checks reject traversal and sibling-prefix tricks', () => {
   assert.equal(contained('/notes/doc', '/notes/document/picture.png'), false);
   assert.equal(contained('/notes/doc', '/notes/private.png'), false);
   assert.notEqual(hash('one'), hash('two'));
+});
+
+test('legacy desktop data is copied once without modifying the old directory', t => {
+  const root = directory(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const legacy = path.join(root, '墨读 Folio'); const current = path.join(root, 'DoraRead');
+  fs.mkdirSync(path.join(legacy, 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(legacy, 'library.json'), '{"version":1}');
+  fs.writeFileSync(path.join(legacy, 'nested', 'cloud-auth.json'), '{"token":"old"}');
+  assert.equal(migrateUserDataDirectory(current, legacy), true);
+  assert.equal(fs.readFileSync(path.join(current, 'library.json'), 'utf8'), '{"version":1}');
+  assert.equal(fs.readFileSync(path.join(current, 'nested', 'cloud-auth.json'), 'utf8'), '{"token":"old"}');
+  fs.writeFileSync(path.join(current, 'library.json'), '{"version":2}');
+  assert.equal(migrateUserDataDirectory(current, legacy), false);
+  assert.equal(fs.readFileSync(path.join(current, 'library.json'), 'utf8'), '{"version":2}');
+  assert.equal(fs.readFileSync(path.join(legacy, 'library.json'), 'utf8'), '{"version":1}');
 });

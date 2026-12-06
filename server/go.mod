@@ -1,4 +1,4 @@
-module folio/server
+module doraread/server
 
 go 1.26.0
 

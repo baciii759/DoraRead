@@ -10,8 +10,8 @@
 2. 构建包只包含网页、公开示例、三个应用二进制和 `release.json`。清单记录提交、工作流运行标识及各文件的 SHA256。
 3. 部署任务申请短期 GitHub OIDC 身份和本次构建包的短期下载地址，将引用发送到 CVM 的 HTTPS 发布入口。CVM 通过配置的代理拉取 GitHub 构建包，工作流的 GitHub API 令牌不会发往 CVM。没有工作流读取令牌的管理员客户端仍可直接流式上传。
 4. 接收服务校验 GitHub 签名、有效期、受众、仓库名称与不可变 ID、`main` 引用、工作流路径、事件和提交。随后校验构建包及文件清单，拒绝越界路径、链接和特殊文件。
-5. 接收服务等待订阅更新锁，停止资料库和 OpenAI 服务，并备份整个 `/var/lib/folio`。
-6. 原子切换 `/opt/folio/current`，启动服务，检查两个服务的版本与提交、网页提交标记，以及相关服务状态。
+5. 接收服务等待订阅更新锁，停止资料库和 OpenAI 服务，并备份整个 `/var/lib/doraread`。
+6. 原子切换 `/opt/doraread/current`，启动服务，检查两个服务的版本与提交、网页提交标记，以及相关服务状态。
 7. 检查通过后保存发布回执。失败时恢复上一版代码并启动服务，不恢复旧数据库。
 
 流水线串行处理主干发布，接收服务还会拒绝较旧的工作流覆盖较新的成功版本。重新运行部署任务时，可重用同一次工作流已经构建成功的包；部署顺序采用签名身份中的尝试次数。
@@ -22,9 +22,9 @@
 
 ## GitHub 配置
 
-在仓库的 Actions secrets 中设置 `FOLIO_DEPLOY_HOST`，值为 HTTPS 服务的主机名或地址，可包含端口，不包含协议、路径和凭据。该值只在部署任务中使用，不写入代码或构建包。配置页面为仓库的 `Settings → Secrets and variables → Actions`。
+在仓库的 Actions secrets 中设置 `DORAREAD_DEPLOY_HOST`，值为 HTTPS 服务的主机名或地址，可包含端口，不包含协议、路径和凭据。该值只在部署任务中使用，不写入代码或构建包。配置页面为仓库的 `Settings → Secrets and variables → Actions`。
 
-工作流的部署 job 使用 `contents: read`、`actions: read` 和 `id-token: write`，构建 job 不申请 OIDC 身份。Action 依赖固定到完整提交号。部署接收器使用受众 `folio-cvm`；工作流文件改名或仓库迁移时，先更新接收器的信任配置。
+工作流的部署 job 使用 `contents: read`、`actions: read` 和 `id-token: write`，构建 job 不申请 OIDC 身份。Action 依赖固定到完整提交号。部署接收器使用受众 `doraread-cvm`；工作流文件改名或仓库迁移时，先更新接收器的信任配置。
 
 ## CVM 首次安装
 
@@ -33,29 +33,29 @@
 1. 构建接收服务：
 
    ```bash
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C integrations/cvm-release-agent build -trimpath -o ../../deploy/folio-release-agent .
+   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C integrations/cvm-release-agent build -trimpath -o ../../deploy/doraread-release-agent .
    ```
 
-2. 参考 `deploy/release.example.json` 创建 `/etc/folio/release.json`，填入实际仓库名和仓库不可变 ID，设置权限为 `0600`。不可变 ID 必须与 GitHub OIDC 的 `repository_id` 一致。需要代理访问 GitHub 签名公钥时，配置仅监听本机的 `jwksProxyURL`。
-3. 将二进制安装到 `/opt/folio/bin/folio-release-agent`，权限设为 `0755`，所有者为 root。
-4. 创建 root 所有的 `/var/lib/folio-deploy`，权限设为 `0700`。将 `deploy/folio-release.service` 安装到 `/etc/systemd/system/`。
-5. 在当前发布目录创建 `bin/`，复制正在使用的 `folio-openai` 和 `folio-proxy-refresh`，然后将 `/opt/folio/bin/` 下的对应入口改为指向 `/opt/folio/current/bin/` 的符号链接。首次复制要保留现有可用二进制，供回滚使用。资料库服务已通过 `/opt/folio/current/folio-server` 启动。
+2. 参考 `deploy/release.example.json` 创建 `/etc/doraread/release.json`，填入实际仓库名和仓库不可变 ID，设置权限为 `0600`。不可变 ID 必须与 GitHub OIDC 的 `repository_id` 一致。需要代理访问 GitHub 签名公钥时，配置仅监听本机的 `jwksProxyURL`。
+3. 将二进制安装到 `/opt/doraread/bin/doraread-release-agent`，权限设为 `0755`，所有者为 root。
+4. 创建 root 所有的 `/var/lib/doraread-deploy`，权限设为 `0700`。将 `deploy/doraread-release.service` 安装到 `/etc/systemd/system/`。
+5. 在当前发布目录创建 `bin/`，复制正在使用的 `doraread-openai` 和 `doraread-proxy-refresh`，然后将 `/opt/doraread/bin/` 下的对应入口改为指向 `/opt/doraread/current/bin/` 的符号链接。首次复制要保留现有可用二进制，供回滚使用。资料库服务已通过 `/opt/doraread/current/doraread-server` 启动。
 6. 验证配置与公钥连接，再启动接收服务：
 
    ```bash
-   /opt/folio/bin/folio-release-agent -config /etc/folio/release.json -check
+   /opt/doraread/bin/doraread-release-agent -config /etc/doraread/release.json -check
    systemctl daemon-reload
-   systemctl enable --now folio-release
+   systemctl enable --now doraread-release
    ```
 
-7. 将 `deploy/Caddyfile` 中的 `@folio_release` 路由加入现有 HTTPS 配置，保留实际主机和证书设置。Caddy 配置文件权限设为 `0644`，确保服务账号可读。先验证，再 reload：
+7. 将 `deploy/Caddyfile` 中的 `@doraread_release` 路由加入现有 HTTPS 配置，保留实际主机和证书设置。Caddy 配置文件权限设为 `0644`，确保服务账号可读。先验证，再 reload：
 
    ```bash
-   /opt/folio/bin/caddy validate --config /opt/folio/Caddyfile --adapter caddyfile
-   systemctl reload folio-caddy
+   /opt/doraread/bin/caddy validate --config /opt/doraread/Caddyfile --adapter caddyfile
+   systemctl reload doraread-caddy
    ```
 
-8. 通过 HTTPS 请求 `/_folio/release/status`，应返回 `200`；向 `/_folio/release` 发送不带身份的 POST，应返回 `401`。
+8. 通过 HTTPS 请求 `/_doraread/release/status`，应返回 `200`；向 `/_doraread/release` 发送不带身份的 POST，应返回 `401`。
 9. 合入经过检查的 PR，观察 Actions 的 `Verify and build`、`Deploy CVM`。完成后，`/api/health` 的 `commit` 和 `version` 应与部署回执一致。
 
 接收器具有安装版本、停止和启动固定服务的权限，因此它独立于应用构建包安装。修改接收器源码后，先测试并通过管理员连接安装，再合入依赖新协议的工作流。普通应用发布不能替换这个接收器、systemd 单元、账号文件或代理配置。
@@ -63,14 +63,14 @@
 ## 核对与恢复
 
 ```bash
-systemctl status folio-release folio folio-openai
-journalctl -u folio-release -n 80 --no-pager
-cat /var/lib/folio-deploy/current.json
+systemctl status doraread-release doraread doraread-openai
+journalctl -u doraread-release -n 80 --no-pager
+cat /var/lib/doraread-deploy/current.json
 curl -fsS http://127.0.0.1:4387/api/health
 curl -fsS http://127.0.0.1:18790/health
 ```
 
-当前成功版本记录在 `/var/lib/folio-deploy/current.json`，各次回执保存在同一私有目录。发布目录位于 `/opt/folio/releases/`，更新前备份位于 `/var/backups/folio/release-before-*.tar.gz`。备份包含数据库和私有配置，仅管理员可读。
+当前成功版本记录在 `/var/lib/doraread-deploy/current.json`，各次回执保存在同一私有目录。发布目录位于 `/opt/doraread/releases/`，更新前备份位于 `/var/backups/doraread/release-before-*.tar.gz`。备份包含数据库和私有配置，仅管理员可读。
 
 身份或构建包校验失败时，服务不会停止应用。健康检查失败时会恢复旧代码；如果恢复检查也失败，工作流会报错，需要查看接收器日志和固定服务状态。不要使用旧备份覆盖当前数据库来修复代码发布。
 

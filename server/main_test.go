@@ -20,7 +20,7 @@ func state(threads ...any) Object {
 func testServer(t *testing.T) *Server {
 	t.Helper()
 	dir := t.TempDir()
-	if e := makeAccount(dir, "reader", "a-long-test-password-for-folio"); e != nil {
+	if e := makeAccount(dir, "reader", "a-long-test-password-for-doraread"); e != nil {
 		t.Fatal(e)
 	}
 	s, e := loadServer(dir, t.TempDir(), "http://localhost")
@@ -34,10 +34,10 @@ func call(t *testing.T, s *Server, method, target string, body any, authenticate
 	t.Helper()
 	b, _ := json.Marshal(body)
 	r := httptest.NewRequest(method, target, bytes.NewReader(b))
-	r.Header.Set("X-Folio-Request", "1")
+	r.Header.Set("X-DoraRead-Request", "1")
 	r.Header.Set("Origin", "http://localhost")
 	if authenticated {
-		r.AddCookie(&http.Cookie{Name: "folio_session", Value: s.sessionCookie()})
+		r.AddCookie(&http.Cookie{Name: "doraread_session", Value: s.sessionCookie()})
 	}
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
@@ -79,7 +79,7 @@ func TestAuthenticationAndCSRF(t *testing.T) {
 	if w := call(t, s, "POST", "/api/login", Object{"username": "reader", "password": "wrong"}, false); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
-	w := call(t, s, "POST", "/api/login", Object{"username": "reader", "password": "a-long-test-password-for-folio"}, false)
+	w := call(t, s, "POST", "/api/login", Object{"username": "reader", "password": "a-long-test-password-for-doraread"}, false)
 	if w.Code != 200 || len(w.Result().Cookies()) != 1 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -93,11 +93,26 @@ func TestAuthenticationAndCSRF(t *testing.T) {
 	cookie := s.sessionCookie()
 	cookie = cookie[:len(cookie)-2] + "xx"
 	r = httptest.NewRequest("GET", "/api/auth", nil)
-	r.AddCookie(&http.Cookie{Name: "folio_session", Value: cookie})
+	r.AddCookie(&http.Cookie{Name: "doraread_session", Value: cookie})
 	bad = httptest.NewRecorder()
 	s.ServeHTTP(bad, r)
 	if bad.Code != 401 {
 		t.Fatal("tampered cookie accepted")
+	}
+	r = httptest.NewRequest("GET", "/api/auth", nil)
+	r.AddCookie(&http.Cookie{Name: legacyCookieName, Value: s.sessionCookie()})
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatal("legacy session cookie was not accepted")
+	}
+	r = httptest.NewRequest("PATCH", "/api/prefs", bytes.NewBufferString(`{"theme":"dark"}`))
+	r.Header.Set(legacyRequestHdr, "1")
+	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: s.sessionCookie()})
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatal("legacy request header was not accepted")
 	}
 }
 func TestFileVersionAndStateMergePersistAcrossRestart(t *testing.T) {

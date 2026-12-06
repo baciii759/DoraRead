@@ -13,8 +13,8 @@ const original = '# 学习笔记\n\n## 基础\n\n### 1. 什么是概率？\n\n�
 const errors = [], prompts = [];
 let directory, service, upstream, browser, page, peer, context, documentPath, canceled = 0;
 const api = async (target, url, method = 'GET', data) => {
-  const device = await target.evaluate(() => localStorage.getItem('folio-device'));
-  const response = await target.request.fetch(origin + url, { method, data, headers: { 'X-Folio-Request': '1', 'X-Folio-Device': device || 'default' } });
+  const device = await target.evaluate(() => localStorage.getItem('doraread-device'));
+  const response = await target.request.fetch(origin + url, { method, data, headers: { 'X-DoraRead-Request': '1', 'X-DoraRead-Device': device || 'default' } });
   expect(response.ok()).toBe(true); return response.json();
 };
 async function selectText(text) {
@@ -40,7 +40,7 @@ async function ask(question) {
 
 test.describe.serial('Skill configuration and full document supplements', () => {
   test.beforeAll(async () => {
-    directory = await mkdtemp(path.join(tmpdir(), 'folio-ai-skills-'));
+    directory = await mkdtemp(path.join(tmpdir(), 'doraread-ai-skills-'));
     upstream = createServer(async (request, response) => {
       if (request.url === '/api/models') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ default_model: 'test-model', models: ['test-model', 'a-very-long-model-name-for-layout-2026'] })); return; }
       let body = ''; for await (const chunk of request) body += chunk;
@@ -64,13 +64,13 @@ test.describe.serial('Skill configuration and full document supplements', () => 
       response.end('event: delta\ndata: ' + JSON.stringify({ text: '可用于补充的新解释。' }) + '\n\nevent: done\ndata: {}\n\n');
     });
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-    const initialized = spawnSync(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-folio' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
-    service = spawn(path.join(project, 'deploy/folio-server-local'), ['-data', path.join(directory, 'data'), '-origin', origin, '-listen', '127.0.0.1:4392', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, FOLIO_AI_BRIDGE: 'http://127.0.0.1:' + upstream.address().port }, stdio: 'ignore' });
+    const initialized = spawnSync(path.join(project, 'deploy/doraread-server-local'), ['-data', path.join(directory, 'data'), '-init'], { input: JSON.stringify({ username: 'reader', password: 'a-long-test-password-for-doraread' }), encoding: 'utf8' }); expect(initialized.status).toBe(0);
+    service = spawn(path.join(project, 'deploy/doraread-server-local'), ['-data', path.join(directory, 'data'), '-origin', origin, '-listen', '127.0.0.1:4392', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], { env: { ...process.env, DORAREAD_AI_BRIDGE: 'http://127.0.0.1:' + upstream.address().port }, stdio: 'ignore' });
     await expect.poll(async () => { try { return (await fetch(origin + '/api/health')).status; } catch { return 0; } }).toBe(200);
     browser = await chromium.launch({ channel: 'chrome', headless: true });
     context = await browser.newContext({ viewport: { width: 1480, height: 950 }, colorScheme: 'dark' });
     page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
-    await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-folio'); await page.getByRole('button', { name: '进入阅读空间' }).click();
+    await page.goto(origin); await page.locator('input[name=username]').fill('reader'); await page.locator('input[name=password]').fill('a-long-test-password-for-doraread'); await page.getByRole('button', { name: '进入阅读空间' }).click();
     await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
     const imported = await api(page, '/api/documents/import', 'POST', { name: '学习笔记.md', content: original }); documentPath = imported.path;
     const bootstrap = await api(page, '/api/bootstrap');

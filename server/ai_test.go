@@ -162,8 +162,8 @@ func TestAICancellationReachesUpstreamWithoutLockingLibrary(t *testing.T) {
 	defer server.Close()
 	body, _ := json.Marshal(input)
 	req, _ := http.NewRequest("POST", server.URL+"/api/ai/ask", bytes.NewReader(body))
-	req.Header.Set("X-Folio-Request", "1")
-	req.AddCookie(&http.Cookie{Name: "folio_session", Value: s.sessionCookie()})
+	req.Header.Set("X-DoraRead-Request", "1")
+	req.AddCookie(&http.Cookie{Name: "doraread_session", Value: s.sessionCookie()})
 	response, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

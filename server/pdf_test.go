@@ -24,7 +24,7 @@ func TestPDFOriginalParsedTextAndDerivedMarkdownAreStoredAtomically(t *testing.T
 	}
 	id := strings.TrimPrefix(view["path"].(string), "cloud:")
 	request := httptest.NewRequest("GET", "/api/documents/"+id+"/pdf", nil)
-	request.Header.Set("Cookie", "folio_session="+s.sessionCookie())
+	request.Header.Set("Cookie", "doraread_session="+s.sessionCookie())
 	request.Header.Set("Range", "bytes=0-7")
 	partial := httptest.NewRecorder()
 	s.ServeHTTP(partial, request)

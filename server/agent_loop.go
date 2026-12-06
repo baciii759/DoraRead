@@ -168,7 +168,7 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlock()
-	trace := s.traceInput(w, "FolioReaderAgent", input)
+	trace := s.traceInput(w, doraTraceAgent, input)
 	r = r.WithContext(withCallTrace(r.Context(), trace, nil, "answer", nil))
 	prepared, prepareErr := s.prepareAnswerContext(r.Context(), input, trace, false)
 	if prepareErr != nil {

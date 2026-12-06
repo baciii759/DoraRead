@@ -26,7 +26,7 @@ export async function artifactStorageURL(env,fetcher=fetch){
   if(!env.GITHUB_TOKEN||!/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID||''))throw Error('Workflow artifact read permission is required');
   const api='https://api.github.com/repos/'+env.GITHUB_REPOSITORY,headers={Authorization:'Bearer '+env.GITHUB_TOKEN,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
   let listing;try{const r=await fetcher(api+'/actions/runs/'+env.GITHUB_RUN_ID+'/artifacts?per_page=100',{headers,redirect:'error',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error();listing=await r.json();}catch{throw Error('GitHub workflow artifacts could not be listed');}
-  const artifact=listing.artifacts?.find(value=>value.name==='folio-'+env.GITHUB_SHA&&!value.expired);
+  const artifact=listing.artifacts?.find(value=>value.name==='doraread-'+env.GITHUB_SHA&&!value.expired);
   if(!artifact||!Number.isSafeInteger(artifact.id)||artifact.id<1||(artifact.workflow_run?.id&&String(artifact.workflow_run.id)!==env.GITHUB_RUN_ID))throw Error('The artifact for this workflow commit was not found');
   let download;try{download=await fetcher(api+'/actions/artifacts/'+artifact.id+'/zip',{headers,redirect:'manual',signal:AbortSignal.timeout(20000)});}catch{throw Error('GitHub artifact download reference could not be issued');}
   const location=download.headers.get('location');if(download.status!==302||!location)throw Error('GitHub did not issue a temporary artifact download URL');
@@ -34,21 +34,21 @@ export async function artifactStorageURL(env,fetcher=fetch){
   return location;
 }
 export async function deploy(env=process.env){
-  const origin=deploymentOrigin(env.FOLIO_DEPLOY_HOST);
-  const directory=path.resolve(env.FOLIO_RELEASE_OUTPUT||'deploy/release'),meta=JSON.parse(await fs.readFile(path.join(directory,'artifact.json'),'utf8'));
-  if(meta.artifact!=='folio-release.tar.gz'||meta.release?.commit!==env.GITHUB_SHA||meta.release?.repository!==env.GITHUB_REPOSITORY)throw Error('Artifact identity differs from this workflow');
+  const origin=deploymentOrigin(env.DORAREAD_DEPLOY_HOST||env.FOLIO_DEPLOY_HOST);
+  const directory=path.resolve(env.DORAREAD_RELEASE_OUTPUT||env.FOLIO_RELEASE_OUTPUT||'deploy/release'),meta=JSON.parse(await fs.readFile(path.join(directory,'artifact.json'),'utf8'));
+  if(meta.artifact!=='doraread-release.tar.gz'||meta.release?.commit!==env.GITHUB_SHA||meta.release?.repository!==env.GITHUB_REPOSITORY)throw Error('Artifact identity differs from this workflow');
   const archive=path.join(directory,meta.artifact),bytes=await fs.readFile(archive);if(bytes.length!==meta.bytes||createHash('sha256').update(bytes).digest('hex')!==meta.sha256)throw Error('Artifact checksum verification failed');
   if(!env.ACTIONS_ID_TOKEN_REQUEST_URL||!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN)throw Error('GitHub OIDC permission is required');
-  const identityURL=new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);if(identityURL.protocol!=='https:')throw Error('Invalid GitHub OIDC endpoint');identityURL.searchParams.set('audience','folio-cvm');
+  const identityURL=new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);if(identityURL.protocol!=='https:')throw Error('Invalid GitHub OIDC endpoint');identityURL.searchParams.set('audience','doraread-cvm');
   let identityResponse;try{identityResponse=await fetch(identityURL,{headers:{Authorization:'Bearer '+env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('GitHub OIDC request failed');}
   if(!identityResponse.ok)throw Error('GitHub did not issue a deployment identity');const identity=await identityResponse.json();if(typeof identity.value!=='string'||identity.value.length>16384)throw Error('GitHub returned an invalid deployment identity');
   let response;
-  const requestHeaders={Authorization:'Bearer '+identity.value,'X-Folio-Artifact-SHA256':meta.sha256};
+  const requestHeaders={Authorization:'Bearer '+identity.value,'X-DoraRead-Artifact-SHA256':meta.sha256};
   if(env.GITHUB_TOKEN){
     const url=await artifactStorageURL(env),payload=Buffer.from(JSON.stringify({artifact_url:url}));
-    try{response=await postReleaseStream(origin+'/_folio/release',{...requestHeaders,'Content-Type':'application/json','Content-Length':String(payload.length)},Readable.from([payload]));}catch{throw Error('CVM artifact pull request failed; inspect the receiver log or rerun this workflow');}
+    try{response=await postReleaseStream(origin+'/_doraread/release',{...requestHeaders,'Content-Type':'application/json','Content-Length':String(payload.length)},Readable.from([payload]));}catch{throw Error('CVM artifact pull request failed; inspect the receiver log or rerun this workflow');}
   }else{
-    try{response=await postArtifact(origin+'/_folio/release',{...requestHeaders,'Content-Type':'application/gzip','Content-Length':String(meta.bytes)},archive);}catch{throw Error('CVM deployment connection failed; inspect the receiver log or rerun this workflow');}
+    try{response=await postArtifact(origin+'/_doraread/release',{...requestHeaders,'Content-Type':'application/gzip','Content-Length':String(meta.bytes)},archive);}catch{throw Error('CVM deployment connection failed; inspect the receiver log or rerun this workflow');}
   }
   let receipt;try{receipt=await response.json();}catch{throw Error('CVM returned an invalid deployment receipt');}
   if(!response.ok)throw Error('CVM deployment failed: '+(typeof receipt.error==='string'&&/^[a-z_]+$/.test(receipt.error)?receipt.error:'receiver_error'));

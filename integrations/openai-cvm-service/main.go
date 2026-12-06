@@ -100,7 +100,7 @@ func newClient(config Config) *http.Client {
 }
 
 func main() {
-	file := flag.String("config", "/var/lib/folio/openai-service.json", "private service configuration")
+	file := flag.String("config", "/var/lib/doraread/openai-service.json", "private service configuration")
 	flag.Parse()
 	config, key, err := loadConfig(*file)
 	if err != nil {
@@ -155,7 +155,7 @@ func main() {
 	}()
 	failures := make(chan error, len(servers))
 	for index, server := range servers {
-		fmt.Println("Folio OpenAI service listening on " + server.Addr)
+		fmt.Println("DoraRead OpenAI service listening on " + server.Addr)
 		go func(server *http.Server, listener net.Listener) { failures <- server.Serve(listener) }(server, listeners[index])
 	}
 	if err := <-failures; err != nil && !errors.Is(err, http.ErrServerClosed) {

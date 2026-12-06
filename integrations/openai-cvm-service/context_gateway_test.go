@@ -27,7 +27,7 @@ func TestContextCompatibleRequestEnforcesOutputLimitAndRecordsTranslatedPayload(
 	body := `{"prompt":"full context","model":"fixture-model","instructions":"system rules","max_output_tokens":513}`
 	r := httptest.NewRequest("POST", "http://127.0.0.1/api/chat", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("X-Folio-Diagnostics", "1")
+	r.Header.Set("X-DoraRead-Diagnostics", "1")
 	w := httptest.NewRecorder()
 	service.dispatcher().ServeHTTP(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "event: done") || !strings.Contains(w.Body.String(), "event: diagnostic") {
@@ -53,7 +53,7 @@ func TestPrivateNativeFailuresContainRequestAndRawErrorOnlyWhenOptedIn(t *testin
 	body := `{"prompt":"original input","instructions":"original system rules","model":"test-model","max_output_tokens":2048}`
 	r := httptest.NewRequest("POST", "http://127.0.0.1/api/chat", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("X-Folio-Diagnostics", "1")
+	r.Header.Set("X-DoraRead-Diagnostics", "1")
 	w := httptest.NewRecorder()
 	service.ServeHTTP(w, r)
 	for _, field := range []string{"original input", "original system rules", "original provider failure", "req-native-failed", "stacktrace"} {

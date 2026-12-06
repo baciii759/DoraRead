@@ -1,10 +1,10 @@
 {
-  "name": "folio-reader",
+  "name": "doraread",
   "version": "2.5.0",
   "private": true,
   "type": "module",
   "description": "DoraRead — Markdown 与 PDF 阅读、批注和 AI 对话",
-  "author": "Folio",
+  "author": "DoraRead",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -47,8 +47,8 @@
     "vite": "^8.3.8"
   },
   "build": {
-    "appId": "com.folio.reader",
-    "productName": "墨读 Folio",
+    "appId": "com.doraread.reader",
+    "productName": "DoraRead",
     "directories": {
       "output": "release"
     },

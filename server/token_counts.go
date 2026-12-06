@@ -66,7 +66,7 @@ func (s *Server) providerTextCount(ctx context.Context, model, prompt, instructi
 		return 0, false
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Folio-Diagnostics", "1")
+	request.Header.Set("X-DoraRead-Diagnostics", "1")
 	response, err := s.ai.Client.Do(request)
 	if err != nil {
 		countErr = err

@@ -1,14 +1,14 @@
 [Unit]
-Description=Folio GitHub OIDC release receiver
-After=network-online.target folio-ai-proxy.service
+Description=DoraRead GitHub OIDC release receiver
+After=network-online.target doraread-ai-proxy.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=root
 Group=root
-WorkingDirectory=/var/lib/folio-deploy
-ExecStart=/opt/folio/bin/folio-release-agent -config /etc/folio/release.json
+WorkingDirectory=/var/lib/doraread-deploy
+ExecStart=/opt/doraread/bin/doraread-release-agent -config /etc/doraread/release.json
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=1900
@@ -17,7 +17,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
-ReadOnlyDirectories=/var/lib/folio
+ReadOnlyDirectories=/var/lib/doraread
 LimitNOFILE=4096
 
 [Install]

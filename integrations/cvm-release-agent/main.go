@@ -33,11 +33,11 @@ func respond(w http.ResponseWriter, code int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 func (r *Receiver) ServeHTTP(w http.ResponseWriter, request *http.Request) {
-	if request.Method == "GET" && request.URL.Path == "/_folio/release/status" {
+	if request.Method == "GET" && request.URL.Path == "/_doraread/release/status" {
 		respond(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	if request.Method != "POST" || request.URL.Path != "/_folio/release" {
+	if request.Method != "POST" || request.URL.Path != "/_doraread/release" {
 		respond(w, 404, map[string]string{"error": "not_found"})
 		return
 	}
@@ -64,7 +64,7 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(time.Now().Add(15 * time.Minute))
 	_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Minute))
-	digest := request.Header.Get("X-Folio-Artifact-SHA256")
+	digest := request.Header.Get("X-DoraRead-Artifact-SHA256")
 	if !digestPattern.MatchString(digest) {
 		respond(w, 400, map[string]string{"error": "artifact_digest_required"})
 		return
@@ -132,7 +132,7 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	respond(w, 200, map[string]any{"status": receipt.Status, "commit": receipt.Manifest.Commit, "version": receipt.Manifest.Version, "run_number": receipt.Manifest.RunNumber})
 }
 func main() {
-	configFile := flag.String("config", "/etc/folio/release.json", "private release receiver configuration")
+	configFile := flag.String("config", "/etc/doraread/release.json", "private release receiver configuration")
 	check := flag.Bool("check", false, "validate configuration and GitHub signing key connectivity")
 	flag.Parse()
 	cfg, err := loadConfig(*configFile)
@@ -173,7 +173,7 @@ func main() {
 			_ = server.Close()
 		}
 	}()
-	fmt.Println("Folio release receiver started")
+	fmt.Println("DoraRead release receiver started")
 	if err = server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(os.Stderr, "Release receiver listener failed")
 		os.Exit(1)

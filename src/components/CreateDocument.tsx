@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { FilePlus2, Loader2 } from 'lucide-react';
-import { folio, isCloud } from '../platform';
+import { doraread, isCloud } from '../platform';
 import type { ReaderDocument, Recent } from '../types';
 import { Modal } from './UI';
 
@@ -18,7 +18,7 @@ export default function CreateDocument({ onClose, onCreated }: Props) {
     if (validation || busy) return;
     setBusy(true); setError('');
     try {
-      const result = await folio.createDocument(value);
+      const result = await doraread.createDocument(value);
       if (result) onCreated(result); else onClose();
     } catch (caught) {
       setError((caught as Error).message);

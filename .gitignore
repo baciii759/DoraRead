@@ -8,11 +8,15 @@ playwright-report/
 *.tsbuildinfo
 private/
 backups/
-deploy/folio-server
-deploy/folio-server-local
-deploy/folio-openai
-deploy/folio-proxy-refresh
-deploy/folio-release-agent
+deploy/doraread-server
+deploy/doraread-server-local
+deploy/doraread-server-local.exe
+deploy/doraread-openai
+deploy/doraread-openai.exe
+deploy/doraread-proxy-refresh
+deploy/doraread-proxy-refresh.exe
+deploy/doraread-release-agent
+deploy/doraread-release-agent.exe
 deploy/release/
 deploy/*.tar.gz
 server/data/
@@ -23,7 +27,7 @@ server/data/
 *.sqlite
 *.sqlite3
 electron/cloud-default.json
-deploy/folio.env
+deploy/doraread.env
 .env
 .env.*
 !.env.example
@@ -40,13 +44,13 @@ deploy/folio.env
 
 # Publish only screenshots generated from isolated demonstration data.
 docs/screenshots/*
-!docs/screenshots/folio-light.png
-!docs/screenshots/folio-dark.png
-!docs/screenshots/folio-settings.png
-!docs/screenshots/folio-focus.png
-!docs/screenshots/folio-cloud.png
-!docs/screenshots/folio-mobile-chrome.png
-!docs/screenshots/folio-mobile-webkit.png
+!docs/screenshots/doraread-light.png
+!docs/screenshots/doraread-dark.png
+!docs/screenshots/doraread-settings.png
+!docs/screenshots/doraread-focus.png
+!docs/screenshots/doraread-cloud.png
+!docs/screenshots/doraread-mobile-chrome.png
+!docs/screenshots/doraread-mobile-webkit.png
 
 # Generated from the pinned PDF.js package during Vite setup.
 /public/pdfjs/

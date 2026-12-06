@@ -28,7 +28,7 @@ func fixtureManifest() (Manifest, []tarEntry) {
 	for _, name := range requiredFiles {
 		data := []byte("\x7fELFfixture")
 		if name == "dist/index.html" {
-			data = []byte(`<head><meta name="folio-build-commit" content="` + claims.SHA + `"></head>`)
+			data = []byte(`<head><meta name="doraread-build-commit" content="` + claims.SHA + `"></head>`)
 		}
 		hash := sha256.Sum256(data)
 		manifest.Files[name] = ArtifactFile{SHA256: hex.EncodeToString(hash[:]), Bytes: int64(len(data))}
@@ -76,7 +76,7 @@ func TestReleaseArtifactValidation(t *testing.T) {
 	if err != nil || decoded.Commit != manifest.Commit {
 		t.Fatal(err)
 	}
-	info, _ := os.Stat(filepath.Join(staging, "folio-server"))
+	info, _ := os.Stat(filepath.Join(staging, "doraread-server"))
 	if info.Mode().Perm() != 0755 {
 		t.Fatal("executable permissions missing")
 	}
@@ -90,7 +90,7 @@ func TestReleasePermissionsWithPrivateReceiverUmask(t *testing.T) {
 	if _, err := unpackArtifact(archiveFixture(t, manifest, entries), staging, fixtureClaims()); err != nil {
 		t.Fatal(err)
 	}
-	for file, expected := range map[string]os.FileMode{".": 0755, "bin": 0755, "dist": 0755, "folio-server": 0755, "bin/folio-openai": 0755, "bin/folio-proxy-refresh": 0755, "dist/index.html": 0644, "release.json": 0644} {
+	for file, expected := range map[string]os.FileMode{".": 0755, "bin": 0755, "dist": 0755, "doraread-server": 0755, "bin/doraread-openai": 0755, "bin/doraread-proxy-refresh": 0755, "dist/index.html": 0644, "release.json": 0644} {
 		info, err := os.Stat(filepath.Join(staging, file))
 		if err != nil || info.Mode().Perm() != expected {
 			t.Fatalf("%s must have mode %o", file, expected)
@@ -99,7 +99,7 @@ func TestReleasePermissionsWithPrivateReceiverUmask(t *testing.T) {
 }
 
 func TestPackagedArtifactContract(t *testing.T) {
-	file := os.Getenv("FOLIO_TEST_ARTIFACT")
+	file := os.Getenv("DORAREAD_TEST_ARTIFACT")
 	if file == "" {
 		t.Skip("run after building a workflow artifact")
 	}
@@ -118,7 +118,7 @@ func TestPackagedArtifactContract(t *testing.T) {
 	}
 }
 func TestReleaseRejectsUnsafeAndMismatchedArtifacts(t *testing.T) {
-	for _, name := range []string{"../escape", "/absolute", "dist/../../escape", "private/account.json", "deploy/folio.service", "dist/link"} {
+	for _, name := range []string{"../escape", "/absolute", "dist/../../escape", "private/account.json", "deploy/doraread.service", "dist/link"} {
 		t.Run(name, func(t *testing.T) {
 			manifest, entries := fixtureManifest()
 			kind := byte(tar.TypeReg)
@@ -136,9 +136,9 @@ func TestReleaseRejectsUnsafeAndMismatchedArtifacts(t *testing.T) {
 			manifest, entries := fixtureManifest()
 			switch name {
 			case "wrong digest":
-				v := manifest.Files["folio-server"]
+				v := manifest.Files["doraread-server"]
 				v.SHA256 = strings.Repeat("0", 64)
-				manifest.Files["folio-server"] = v
+				manifest.Files["doraread-server"] = v
 			case "wrong commit":
 				manifest.Commit = strings.Repeat("b", 40)
 			case "duplicate":

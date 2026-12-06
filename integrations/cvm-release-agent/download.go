@@ -37,7 +37,7 @@ func unpackDownload(file string, destination io.Writer) (int64, error) {
 	seen := map[string]bool{}
 	var copied int64
 	for _, entry := range archive.File {
-		if entry.Name != "artifact.json" && entry.Name != "folio-release.tar.gz" {
+		if entry.Name != "artifact.json" && entry.Name != "doraread-release.tar.gz" {
 			return 0, errors.New("downloaded artifact contains unexpected entries")
 		}
 		if seen[entry.Name] || !entry.Mode().IsRegular() || entry.UncompressedSize64 > maxArtifactBytes {
@@ -58,7 +58,7 @@ func unpackDownload(file string, destination io.Writer) (int64, error) {
 			return 0, errors.New("downloaded artifact cannot be read")
 		}
 	}
-	if !seen["folio-release.tar.gz"] || copied < 1 {
+	if !seen["doraread-release.tar.gz"] || copied < 1 {
 		return 0, errors.New("downloaded artifact has no application archive")
 	}
 	return copied, nil

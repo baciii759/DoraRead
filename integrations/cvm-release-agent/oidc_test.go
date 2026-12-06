@@ -19,7 +19,7 @@ import (
 
 func fixtureClaims() Claims {
 	now := time.Now().Unix()
-	return Claims{Issuer: issuer, Audience: Audience{"folio-cvm"}, Subject: "repo:owner/project:ref:refs/heads/main", Expires: now + 300, Issued: now - 5, NotBefore: now - 5, Repository: "owner/project", RepositoryID: "123456", Ref: "refs/heads/main", WorkflowRef: "owner/project/.github/workflows/release.yml@refs/heads/main", WorkflowSHA: strings.Repeat("a", 40), SHA: strings.Repeat("a", 40), Event: "push", RunID: "500", RunNumber: "5", RunAttempt: "1"}
+	return Claims{Issuer: issuer, Audience: Audience{"doraread-cvm"}, Subject: "repo:owner/project:ref:refs/heads/main", Expires: now + 300, Issued: now - 5, NotBefore: now - 5, Repository: "owner/project", RepositoryID: "123456", Ref: "refs/heads/main", WorkflowRef: "owner/project/.github/workflows/release.yml@refs/heads/main", WorkflowSHA: strings.Repeat("a", 40), SHA: strings.Repeat("a", 40), Event: "push", RunID: "500", RunNumber: "5", RunAttempt: "1"}
 }
 func fixtureConfig() Config {
 	cfg := defaults()

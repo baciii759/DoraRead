@@ -102,6 +102,13 @@ func fail(code int, text string) error { return apiError{code, text} }
 var appVersion = "dev"
 var buildCommit = "dev"
 
+const (
+	sessionCookieName = "doraread_session"
+	legacyCookieName  = "folio_session"
+	requestHeader     = "X-DoraRead-Request"
+	legacyRequestHdr  = "X-Folio-Request"
+)
+
 func now() int64                   { return time.Now().UnixMilli() }
 func digest(content []byte) string { h := sha256.Sum256(content); return hex.EncodeToString(h[:]) }
 func randomToken(n int) string {
@@ -218,7 +225,10 @@ func (s *Server) sessionCookie() string {
 	return payload + "." + hex.EncodeToString(h.Sum(nil))
 }
 func (s *Server) authenticated(r *http.Request) bool {
-	cookie, err := r.Cookie("folio_session")
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		cookie, err = r.Cookie(legacyCookieName)
+	}
 	if err != nil {
 		return false
 	}
@@ -272,7 +282,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				jsonResponse(w, 403, Object{"error": "请求来源不匹配"})
 				return
 			}
-			if r.Header.Get("X-Folio-Request") != "1" {
+			if r.Header.Get(requestHeader) != "1" && r.Header.Get(legacyRequestHdr) != "1" {
 				jsonResponse(w, 403, Object{"error": "缺少请求校验"})
 				return
 			}
@@ -390,7 +400,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.failures, host)
 	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "folio_session", Value: s.sessionCookie(), Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: 90 * 86400})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: s.sessionCookie(), Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: 90 * 86400})
 	jsonResponse(w, 200, Object{"username": s.account.Username})
 }
 func (s *Server) touch(d *Document) {
@@ -774,7 +784,10 @@ func (s *Server) createDocument(input string) (*Document, error) {
 	return s.importDocument(Import{Name: name, Content: "# " + title + "\n\n", Force: true})
 }
 func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
-	device := r.Header.Get("X-Folio-Device")
+	device := r.Header.Get("X-DoraRead-Device")
+	if device == "" {
+		device = r.Header.Get("X-Folio-Device")
+	}
 	if len(device) > 100 {
 		return nil, fail(400, "设备标识无效")
 	}
@@ -790,7 +803,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return Object{"token": s.mcpToken(), "server": "DoraRead", "url": s.origin + "/mcp"}, nil
 	case "/api/logout":
-		http.SetCookie(w, &http.Cookie{Name: "folio_session", Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: legacyCookieName, Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.origin, "https:"), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 		return Object{"ok": true}, nil
 	case "/api/bootstrap":
 		return Object{"prefs": s.library.Prefs, "recents": s.library.Recents, "session": s.session(device), "warning": "", "welcomePath": s.welcome(), "dark": false, "sequence": s.library.Sequence}, nil
@@ -951,7 +965,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", "attachment; filename=folio-backup.zip")
+		w.Header().Set("Content-Disposition", "attachment; filename=doraread-backup.zip")
 		z := zip.NewWriter(w)
 		b, _ := json.MarshalIndent(s.library, "", "  ")
 		entry, _ := z.Create("library.json")
@@ -1247,7 +1261,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 func (s *Server) welcome() string {
 	for _, d := range s.library.Documents {
-		if d.SourceKey == "builtin:欢迎使用墨读.md" {
+		if d.SourceKey == "builtin:欢迎使用 DoraRead.md" {
 			return "cloud:" + d.ID
 		}
 	}
@@ -1263,10 +1277,25 @@ func (s *Server) seed(examples string) error {
 			continue
 		}
 		key := "builtin:" + entry.Name()
+		legacyKey := ""
+		if entry.Name() == "欢迎使用 DoraRead.md" {
+			legacyKey = "builtin:欢迎使用墨读.md"
+		}
 		var found *Document
 		for _, d := range s.library.Documents {
-			if d.SourceKey == key {
+			if d.SourceKey == key || (legacyKey != "" && d.SourceKey == legacyKey) {
 				found = d
+				if d.SourceKey == legacyKey {
+					d.SourceKey = key
+					d.Name = entry.Name()
+					d.Title = titleFor(entry.Name(), "")
+					for index := range s.library.Recents {
+						if s.library.Recents[index].Path == "cloud:"+d.ID {
+							s.library.Recents[index].Name = d.Name
+							s.library.Recents[index].Title = d.Title
+						}
+					}
+				}
 			}
 		}
 		b, e := os.ReadFile(filepath.Join(examples, entry.Name()))
@@ -1284,11 +1313,11 @@ func (s *Server) seed(examples string) error {
 			continue
 		}
 		input := Import{Name: entry.Name(), Content: string(b), SourceKey: key}
-		if svg, e := os.ReadFile(filepath.Join(examples, "folio-mark.svg")); e == nil {
+		if svg, e := os.ReadFile(filepath.Join(examples, "doraread-mark.svg")); e == nil {
 			input.Assets = append(input.Assets, struct {
 				Path string `json:"path"`
 				Data string `json:"data"`
-			}{"folio-mark.svg", base64.StdEncoding.EncodeToString(svg)})
+			}{"doraread-mark.svg", base64.StdEncoding.EncodeToString(svg)})
 		}
 		d, e := s.importDocument(input)
 		if e != nil {
@@ -1347,10 +1376,10 @@ func main() {
 		log.Fatal(e)
 	}
 	server := &http.Server{Addr: *listen, Handler: s, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
-	log.Printf("Folio listening on %s", *listen)
+	log.Printf("DoraRead listening on %s", *listen)
 	go func() {
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("Folio stopped: %v", err)
+			log.Fatalf("DoraRead stopped: %v", err)
 		}
 	}()
 	stop := make(chan os.Signal, 1)

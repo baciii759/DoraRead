@@ -27,7 +27,7 @@ type Config struct {
 }
 
 func defaults() Config {
-	return Config{Listen: "127.0.0.1:4388", Audience: "folio-cvm", DataDirectory: "/var/lib/folio-deploy", ReleasesDirectory: "/opt/folio/releases", CurrentLink: "/opt/folio/current", BackupDirectory: "/var/backups/folio", AppHealthURL: "http://127.0.0.1:4387/api/health", OpenAIHealthURL: "http://127.0.0.1:18790/health"}
+	return Config{Listen: "127.0.0.1:4388", Audience: "doraread-cvm", DataDirectory: "/var/lib/doraread-deploy", ReleasesDirectory: "/opt/doraread/releases", CurrentLink: "/opt/doraread/current", BackupDirectory: "/var/backups/doraread", AppHealthURL: "http://127.0.0.1:4387/api/health", OpenAIHealthURL: "http://127.0.0.1:18790/health"}
 }
 func localURL(raw string) bool {
 	u, e := url.Parse(raw)

@@ -12,6 +12,37 @@ const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const supported = file => /\.(pdf|md|markdown|mdown|mkd|txt)$/i.test(file);
 const emptyDoc = () => ({ comments: [], bookmarks: [], highlights: [], scroll: 0 });
 
+function copyDirectory(source, destination) {
+  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const input = path.join(source, entry.name);
+    const output = path.join(destination, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectory(input, output);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(input, output, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(output, fs.statSync(input).mode & 0o777);
+    } else if (entry.isSymbolicLink()) {
+      let type = 'file';
+      try { if (fs.statSync(input).isDirectory()) type = 'dir'; } catch { /* Keep the dangling file link. */ }
+      fs.symlinkSync(fs.readlinkSync(input), output, type);
+    }
+  }
+}
+
+function migrateUserDataDirectory(directory, legacyDirectory) {
+  if (!directory || !legacyDirectory || path.resolve(directory) === path.resolve(legacyDirectory)) return false;
+  if (!fs.existsSync(legacyDirectory) || !fs.statSync(legacyDirectory).isDirectory()) return false;
+  if (fs.existsSync(directory) && fs.readdirSync(directory).length > 0) return false;
+  const temporary = directory + '.migrating-' + process.pid;
+  fs.rmSync(temporary, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(directory), { recursive: true });
+  copyDirectory(legacyDirectory, temporary);
+  if (fs.existsSync(directory)) fs.rmdirSync(directory);
+  fs.renameSync(temporary, directory);
+  return true;
+}
+
 class Store {
   constructor(directory) {
     fs.mkdirSync(directory, { recursive: true });
@@ -112,4 +143,4 @@ function contained(root, file) {
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
 }
 
-module.exports = { Store, DEFAULT_PREFS, emptyDoc, hash, supported, validateDocument, mergeAnnotations, contained };
+module.exports = { Store, DEFAULT_PREFS, emptyDoc, hash, supported, validateDocument, mergeAnnotations, contained, migrateUserDataDirectory };

@@ -22,7 +22,7 @@ const maxExpandedBytes = 512 << 20
 
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var versionPattern = regexp.MustCompile(`^[0-9][A-Za-z0-9.+-]{0,79}$`)
-var requiredFiles = []string{"folio-server", "bin/folio-openai", "bin/folio-proxy-refresh", "dist/index.html"}
+var requiredFiles = []string{"doraread-server", "bin/doraread-openai", "bin/doraread-proxy-refresh", "dist/index.html"}
 
 type ArtifactFile struct {
 	SHA256 string `json:"sha256"`
@@ -61,7 +61,7 @@ func (m Manifest) validate(claims Claims) error {
 	return nil
 }
 func allowedFile(name string) bool {
-	if name == "folio-server" || name == "bin/folio-openai" || name == "bin/folio-proxy-refresh" {
+	if name == "doraread-server" || name == "bin/doraread-openai" || name == "bin/doraread-proxy-refresh" {
 		return true
 	}
 	if !(strings.HasPrefix(name, "dist/") || strings.HasPrefix(name, "examples/")) {
@@ -147,7 +147,7 @@ func unpackArtifact(archive, staging string, claims Claims) (Manifest, error) {
 			return manifest, err
 		}
 		mode := os.FileMode(0644)
-		if name == "folio-server" || strings.HasPrefix(name, "bin/") {
+		if name == "doraread-server" || strings.HasPrefix(name, "bin/") {
 			mode = 0755
 		}
 		out, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
@@ -195,7 +195,7 @@ func unpackArtifact(archive, staging string, claims Claims) (Manifest, error) {
 		return manifest, err
 	}
 	// The receiver intentionally runs with umask 0077. Application processes run
-	// as folio and need explicit modes after the complete bundle is verified.
+	// as doraread and need explicit modes after the complete bundle is verified.
 	if err = filepath.WalkDir(staging, func(file string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -203,7 +203,7 @@ func unpackArtifact(archive, staging string, claims Claims) (Manifest, error) {
 		mode := os.FileMode(0644)
 		rel, _ := filepath.Rel(staging, file)
 		name := filepath.ToSlash(rel)
-		if entry.IsDir() || name == "folio-server" || name == "bin/folio-openai" || name == "bin/folio-proxy-refresh" {
+		if entry.IsDir() || name == "doraread-server" || name == "bin/doraread-openai" || name == "bin/doraread-proxy-refresh" {
 			mode = 0755
 		}
 		return os.Chmod(file, mode)

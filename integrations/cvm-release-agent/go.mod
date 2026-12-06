@@ -1,3 +1,3 @@
-module folio/cvm-release-agent
+module doraread/cvm-release-agent
 
 go 1.26.0

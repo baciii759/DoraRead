@@ -5,8 +5,8 @@ const subscribe = (channel, callback) => {
   ipcRenderer.on(channel, handler);
   return () => ipcRenderer.removeListener(channel, handler);
 };
-contextBridge.exposeInMainWorld('folio', {
-  cloud: process.argv.includes('--folio-cloud'),
+contextBridge.exposeInMainWorld('doraread', {
+  cloud: process.argv.includes('--doraread-cloud'),
   platform: process.platform,
   collectAssets: path => invoke('collect-assets', path),
   localLinks: () => invoke('local-links'),

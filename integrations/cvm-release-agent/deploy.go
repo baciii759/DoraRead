@@ -42,7 +42,7 @@ func (o SystemOperations) Acquire(ctx context.Context) (func(), error) {
 	for _, spec := range []struct {
 		path     string
 		optional bool
-	}{{filepath.Join(o.cfg.DataDirectory, "deploy.lock"), false}, {"/var/lib/folio/ai-proxy/.refresh.lock", true}} {
+	}{{filepath.Join(o.cfg.DataDirectory, "deploy.lock"), false}, {"/var/lib/doraread/ai-proxy/.refresh.lock", true}} {
 		var file *os.File
 		var err error
 		if spec.optional {
@@ -85,15 +85,15 @@ func systemctl(ctx context.Context, args ...string) error {
 	return nil
 }
 func (o SystemOperations) Stop(ctx context.Context) error {
-	return systemctl(ctx, "stop", "folio", "folio-openai")
+	return systemctl(ctx, "stop", "doraread", "doraread-openai")
 }
 func (o SystemOperations) Start(ctx context.Context) error {
-	return systemctl(ctx, "restart", "folio-openai", "folio")
+	return systemctl(ctx, "restart", "doraread-openai", "doraread")
 }
 func (o SystemOperations) Backup(ctx context.Context, file string) error {
 	temp := file + ".tmp"
 	defer os.Remove(temp)
-	if exec.CommandContext(ctx, "/usr/bin/tar", "-czf", temp, "-C", "/var/lib", "folio").Run() != nil {
+	if exec.CommandContext(ctx, "/usr/bin/tar", "-czf", temp, "-C", "/var/lib", "doraread").Run() != nil {
 		return errors.New("database and private configuration backup failed")
 	}
 	if err := os.Chmod(temp, 0600); err != nil {
@@ -143,10 +143,10 @@ func (o SystemOperations) Healthy(ctx context.Context, manifest *Manifest) error
 			} else {
 				data, readErr := io.ReadAll(io.LimitReader(response.Body, 128<<10))
 				response.Body.Close()
-				valid = readErr == nil && response.StatusCode == 200 && strings.Contains(string(data), `<meta name="folio-build-commit" content="`+manifest.Commit+`">`)
+				valid = readErr == nil && response.StatusCode == 200 && strings.Contains(string(data), `<meta name="doraread-build-commit" content="`+manifest.Commit+`">`)
 			}
 		}
-		if valid && systemctl(ctx, "is-active", "folio", "folio-openai", "folio-ai-gateway", "folio-ai-proxy", "folio-caddy", "folio-proxy-refresh.timer") == nil {
+		if valid && systemctl(ctx, "is-active", "doraread", "doraread-openai", "doraread-ai-gateway", "doraread-ai-proxy", "doraread-caddy", "doraread-proxy-refresh.timer") == nil {
 			return nil
 		}
 		select {
@@ -179,7 +179,7 @@ func newerOrEqual(current, incoming Manifest) bool {
 	return current.RunNumber > incoming.RunNumber || (current.RunNumber == incoming.RunNumber && current.RunAttempt >= incoming.RunAttempt)
 }
 func switchLink(link, target string) error {
-	file, err := os.CreateTemp(filepath.Dir(link), ".folio-current-")
+	file, err := os.CreateTemp(filepath.Dir(link), ".doraread-current-")
 	if err != nil {
 		return err
 	}

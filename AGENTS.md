@@ -1,4 +1,4 @@
-# Folio delivery
+# DoraRead delivery
 
 - Develop updates on a feature branch and preserve unrelated work in the checkout.
 - When an authorized update is complete and its relevant checks pass, create or update a PR and merge it into `main` without asking for another confirmation. The user has authorized this delivery flow for future updates to this project.
