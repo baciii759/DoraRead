@@ -528,7 +528,7 @@ func (s *Server) prepareAnswerContext(ctx context.Context, input AIInput, trace 
 	if err != nil {
 		return nil, err
 	}
-	instructions := s.promptFor(ctx, doraPromptReader, trace) + skills
+	instructions := withWebResearchInstructions(s.promptFor(ctx, doraPromptReader, trace)) + skills
 	var mcpInfo string
 	if len(input.MCPIDs) > 0 {
 		mcpInfo, err = s.mcpPreview(ctx, input.MCPIDs)

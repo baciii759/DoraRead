@@ -36,7 +36,23 @@ type mcpDecision struct {
 	Reason    string `json:"reason"`
 }
 
-const webFetchToolKey = "builtin:web_fetch"
+const (
+	webFetchToolKey  = "builtin:web_fetch"
+	webSearchToolKey = "builtin:web_search"
+)
+
+var webSearchTool = MCPToolDescription{
+	Name:        "search_web",
+	Description: "使用公开搜索引擎查找网页，返回标题、链接和摘要。用户要求查找、补充、核对外部资料但未提供可访问链接时，先调用本工具；搜索结果只是来源索引，不包含可靠正文。应挑选最相关的候选链接，再调用 fetch_web_page 打开并核对内容；需要时调整关键词再次搜索或继续打开页面内链接。",
+	InputSchema: Object{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": Object{
+			"query": Object{"type": "string", "description": "简洁、具体的搜索关键词；包含作品名、作者、目标信息等限定词"},
+		},
+		"required": []string{"query"},
+	},
+}
 
 var webFetchTool = MCPToolDescription{
 	Name:        "fetch_web_page",
@@ -150,7 +166,10 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 	if err != nil {
 		return nil, err
 	}
-	bindings := []mcpBoundTool{{Key: webFetchToolKey, Server: "网页读取", MCPToolDescription: webFetchTool}}
+	bindings := []mcpBoundTool{
+		{Key: webSearchToolKey, Server: "网页检索", MCPToolDescription: webSearchTool},
+		{Key: webFetchToolKey, Server: "网页读取", MCPToolDescription: webFetchTool},
+	}
 	sessions := []*mcpsdk.ClientSession{}
 	collectors := []*mcpHTTPFailures{}
 	defer func() {
@@ -257,7 +276,7 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 		if chosen.Key == webFetchToolKey {
 			rawURL, _ := arguments["url"].(string)
 			rawURL = strings.TrimSpace(rawURL)
-		} else {
+		} else if chosen.Key != webSearchToolKey {
 			// A configuration can be disabled, edited or deleted during model planning.
 			current, currentErr := s.selectedMCP(ctx, []string{chosen.serverID})
 			if currentErr != nil {
@@ -272,9 +291,9 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 		seen[fingerprint] = true
 		activityID := fmt.Sprintf("%s-%d", chosen.serverID, step)
 		spanName := "MCP " + chosen.Server + " / " + chosen.Name
-		if chosen.Key == webFetchToolKey {
+		if chosen.Key == webFetchToolKey || chosen.Key == webSearchToolKey {
 			activityID = fmt.Sprintf("web-%d", step)
-			spanName = "网页读取 / " + chosen.Name
+			spanName = chosen.Server + " / " + chosen.Name
 		}
 		activity := MCPActivity{ID: activityID, Server: chosen.Server, Tool: chosen.Name, Status: "running", Text: limitTextBytes(decision.Reason, 500)}
 		if err = notify(activity); err != nil {
@@ -286,11 +305,16 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 		}
 		data := Object{}
 		var toolErr error
-		if chosen.Key == webFetchToolKey {
+		switch chosen.Key {
+		case webSearchToolKey:
+			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			data, toolErr = callWebSearchTool(callCtx, arguments)
+			cancel()
+		case webFetchToolKey:
 			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			data, toolErr = callWebFetchTool(callCtx, arguments)
 			cancel()
-		} else {
+		default:
 			callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			result, callErr := chosen.session.CallTool(callCtx, &mcpsdk.CallToolParams{Name: chosen.Name, Arguments: arguments})
 			cancel()
@@ -311,11 +335,16 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 			activity.Text = "工具调用失败"
 		} else {
 			activity.Status = "done"
-			if chosen.Key == webFetchToolKey {
+			switch chosen.Key {
+			case webSearchToolKey:
+				if items, ok := data["results"].([]webSearchResult); ok {
+					activity.Text = fmt.Sprintf("找到 %d 个候选来源", len(items))
+				}
+			case webFetchToolKey:
 				if pageText, ok := data["text"].(string); ok {
 					activity.Text = fmt.Sprintf("已读取 %d 字节", len(pageText))
 				}
-			} else {
+			default:
 				activity.Text = "工具调用完成"
 			}
 		}
