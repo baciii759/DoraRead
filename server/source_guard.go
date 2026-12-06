@@ -94,7 +94,8 @@ func validateDocumentEditSources(plan DocumentEditPlan, sourceText string) []sup
 		Message: "补充内容没有在已读取的网页正文中逐字核对（" +
 			strconv.Itoa(grounded) + "/" + strconv.Itoa(len(clauses)) + " 段可匹配）。" +
 			"用户要求原文或完整内容时，只能使用工具实际返回并核对过的正文；" +
-			"请继续打开候选正文页，或说明来源不可用，不要插入改写、梗概或编造内容。",
+			"请从已读取正文中插入一段连续原文（至少约 80 字），并在 summary 说明覆盖范围；" +
+			"不得只放链接、目录或说明，也不要插入改写、梗概或编造内容。",
 	}}
 }
 
