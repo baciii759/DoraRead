@@ -131,7 +131,7 @@ func TestAIStreamsSelectionWithoutSendingWholeDocument(t *testing.T) {
 			t.Error("incorrect AI context")
 		}
 		instructions, _ := body["instructions"].(string)
-		if !strings.Contains(instructions, "文档未涉及此内容，以下为通用知识") || !strings.Contains(instructions, "不要拒答") || !strings.Contains(instructions, "不得虚构文档原文") || !strings.Contains(instructions, "超出你的可靠知识范围") {
+		if !strings.Contains(instructions, "文档未涉及此内容，以下为通用知识") || !strings.Contains(instructions, "不要拒答") || !strings.Contains(instructions, "不得虚构文档原文") || !strings.Contains(instructions, "超出你的可靠知识范围") || !strings.Contains(instructions, "fetch_web_page") || !strings.Contains(instructions, "默认提供") {
 			t.Error("general-knowledge fallback is missing from instructions")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
