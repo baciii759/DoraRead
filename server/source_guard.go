@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	minGroundedSourceRunes = 200
+	minGroundedSourceRunes = 40
 	minSourceClauseRunes   = 12
+	minClauseBigramMatch   = 80
 )
 
 // requiresSourceVerbatim reports whether the request asks for the actual text
@@ -76,16 +77,16 @@ func validateDocumentEditSources(plan DocumentEditPlan, sourceText string) []sup
 		return nil
 	}
 	source := normalizeSourceText(sourceText)
-	grounded, groundedRunes := 0, 0
+	grounded := 0
 	if source != "" {
 		for _, clause := range clauses {
-			if strings.Contains(source, clause) {
+			if clauseGrounded(source, clause) {
 				grounded++
-				groundedRunes += utf8.RuneCountInString(clause)
 			}
 		}
 	}
-	if grounded*2 >= len(clauses) && groundedRunes >= minGroundedSourceRunes {
+	contentRunes := utf8.RuneCountInString(normalizeSourceText(added.String()))
+	if grounded*2 >= len(clauses) && contentRunes >= minGroundedSourceRunes {
 		return nil
 	}
 	return []supplementValidationIssue{{
@@ -95,6 +96,26 @@ func validateDocumentEditSources(plan DocumentEditPlan, sourceText string) []sup
 			"用户要求原文或完整内容时，只能使用工具实际返回并核对过的正文；" +
 			"请继续打开候选正文页，或说明来源不可用，不要插入改写、梗概或编造内容。",
 	}}
+}
+
+// clauseGrounded accepts verbatim text and small copy differences such as a
+// dropped character or changed punctuation, while rejecting paraphrases.
+func clauseGrounded(source, clause string) bool {
+	if strings.Contains(source, clause) {
+		return true
+	}
+	runes := []rune(clause)
+	if len(runes) < minSourceClauseRunes {
+		return false
+	}
+	matched, total := 0, 0
+	for index := 0; index+1 < len(runes); index++ {
+		total++
+		if strings.Contains(source, string(runes[index:index+2])) {
+			matched++
+		}
+	}
+	return total > 0 && matched*100 >= total*minClauseBigramMatch
 }
 
 func sourceClauses(text string) []string {

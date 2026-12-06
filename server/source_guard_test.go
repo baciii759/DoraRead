@@ -48,6 +48,33 @@ func TestValidateDocumentEditSourcesAcceptsVerbatimText(t *testing.T) {
 	}
 }
 
+func TestValidateDocumentEditSourcesAcceptsNearVerbatimText(t *testing.T) {
+	source := "依照惯例，宫中歌会的预选作品按地位从下往上顺序发表，第一个先念标题，再念官位姓名；以后的人不念标题，一开始就念官位姓名，然后进入正文。清显把宫内省的许可证和四个人联名的寄人名单拿给父亲看。"
+	// A single dropped character and changed punctuation must not reject an
+	// otherwise verbatim excerpt.
+	content := "依照惯例，宫中歌会的预选作品按地位从下往顺序发表，第一个先念标题，再念官位姓名；以后的人不念标题，一开始就念官位姓名，然后进入正文。清显把宫内省的许可证和四个人联名的寄人名单拿给父亲看。"
+	plan := DocumentEditPlan{Edits: []DocumentEditOperation{{
+		Op:      "insert_after",
+		Find:    "# 春雪",
+		Content: "\n\n## 第五十章节选\n\n" + content,
+	}}}
+	if issues := validateDocumentEditSources(plan, source); len(issues) != 0 {
+		t.Fatalf("near-verbatim excerpt was rejected: %v", issues)
+	}
+}
+
+func TestValidateDocumentEditSourcesRejectsLinkOnlyEdit(t *testing.T) {
+	source := "依照惯例，宫中歌会的预选作品按地位从下往上顺序发表，第一个先念标题，再念官位姓名。"
+	plan := DocumentEditPlan{Edits: []DocumentEditOperation{{
+		Op:      "insert_after",
+		Find:    "# 春雪",
+		Content: "\n\n[《春雪》正版阅读入口（QQ 阅读）](https://book.qq.com/book-detail/35523642)\n",
+	}}}
+	if issues := validateDocumentEditSources(plan, source); len(issues) == 0 {
+		t.Fatal("link-only edit was accepted as source content")
+	}
+}
+
 func TestValidateDocumentEditSourcesRejectsWhenNothingFetched(t *testing.T) {
 	plan := DocumentEditPlan{Edits: []DocumentEditOperation{{
 		Op:      "insert_after",
