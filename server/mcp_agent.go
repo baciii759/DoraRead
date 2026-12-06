@@ -205,6 +205,9 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 	catalog, _ := json.Marshal(bindings)
 	results := []Object{}
 	seen := map[string]bool{}
+	researchNeeded := requiresWebResearch(prepared.Input.Question, prepared.Input.AttachmentIDs)
+	searchAttempted, searchSucceeded := false, false
+	fetchAttempted := false
 	sections := []ContextSection{}
 	for _, section := range prepared.Plan.Sections {
 		switch section.ID {
@@ -248,6 +251,12 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 			if decision.Action == "finish" {
 				if decision.Tool != "" || len(arguments) != 0 {
 					return fmt.Errorf("finish 必须使用空 tool 和空参数对象")
+				}
+				if researchNeeded && !searchAttempted {
+					return fmt.Errorf("当前请求需要外部原文或资料，但尚未调用 search_web；必须先搜索候选来源")
+				}
+				if researchNeeded && searchSucceeded && !fetchAttempted {
+					return fmt.Errorf("已有搜索结果但尚未调用 fetch_web_page；必须打开至少一个候选页面核对正文")
 				}
 				return nil
 			}
@@ -307,10 +316,13 @@ func (s *Server) prepareMCPAnswer(ctx context.Context, prepared *preparedAnswer,
 		var toolErr error
 		switch chosen.Key {
 		case webSearchToolKey:
+			searchAttempted = true
 			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			data, toolErr = callWebSearchTool(callCtx, arguments)
 			cancel()
+			searchSucceeded = toolErr == nil
 		case webFetchToolKey:
+			fetchAttempted = true
 			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			data, toolErr = callWebFetchTool(callCtx, arguments)
 			cancel()

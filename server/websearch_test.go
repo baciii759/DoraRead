@@ -24,6 +24,30 @@ func TestWebResearchInstructionsSupplementRemotePrompt(t *testing.T) {
 	}
 }
 
+func TestRequiresWebResearchDetectsExternalSourceRequests(t *testing.T) {
+	for _, question := range []string{
+		"帮我搜索《春雪》原文并补充到文档",
+		"查找这本书的完整内容",
+		"帮我查一下最新的公开资料",
+	} {
+		if !requiresWebResearch(question, nil) {
+			t.Fatalf("research request was not detected: %s", question)
+		}
+	}
+	for _, question := range []string{
+		"解释这段原文",
+		"打开 https://example.com/book 并整理内容",
+		"新增一个二级标题",
+	} {
+		if requiresWebResearch(question, nil) {
+			t.Fatalf("local request was treated as web research: %s", question)
+		}
+	}
+	if requiresWebResearch("查找这本书的完整内容", []string{"attachment-1"}) {
+		t.Fatal("attachment source still triggered web research")
+	}
+}
+
 func TestParseWebSearchResultsExtractsVerifiedCandidates(t *testing.T) {
 	raw := `<!doctype html><html><body>
 <ul>
@@ -147,5 +171,47 @@ func TestSearchWebToolFindsThenVerifiesBeforeEdit(t *testing.T) {
 	}
 	if strings.Contains(string(source), "VERIFIED_ORIGINAL_PASSAGE") {
 		t.Fatal("edit preview was saved without review")
+	}
+}
+
+func TestMCPPlannerCannotSkipWebResearch(t *testing.T) {
+	previousSearch, previousFetch := webSearchFetcher, webPageFetcher
+	defer func() {
+		webSearchFetcher, webPageFetcher = previousSearch, previousFetch
+	}()
+	var searches, fetches atomic.Int32
+	webSearchFetcher = func(_ context.Context, query string) ([]webSearchResult, error) {
+		searches.Add(1)
+		return []webSearchResult{{Title: "候选", URL: "https://example.com/source", Snippet: "摘要"}}, nil
+	}
+	webPageFetcher = func(_ context.Context, raw string) (webPage, error) {
+		fetches.Add(1)
+		return webPage{URL: raw, Host: "example.com", Title: "正文", Text: "VERIFIED_SOURCE_TEXT"}, nil
+	}
+	var planned atomic.Int32
+	main := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: delta\ndata: {\"text\":\"ok\"}\n\nevent: done\ndata: {}\n\n")
+	}
+	planner := func(w http.ResponseWriter, r *http.Request) {
+		switch planned.Add(1) {
+		case 1:
+			writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "跳过检索"})
+		case 2:
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webSearchToolKey, Arguments: `{"query":"完整内容"}`, Reason: "搜索来源"})
+		case 3:
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/source"}`, Reason: "打开来源"})
+		default:
+			writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "已核对"})
+		}
+	}
+	s, input := setupAIWithPlanner(t, main, planner)
+	input["question"] = "帮我查找这本书的完整内容并整理"
+	response := call(t, s, "POST", "/api/ai/ask", input, true)
+	if response.Code != 200 || strings.Contains(response.Body.String(), "event: error") {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	if searches.Load() != 1 || fetches.Load() != 1 {
+		t.Fatalf("forced research calls searches=%d fetches=%d", searches.Load(), fetches.Load())
 	}
 }
