@@ -98,6 +98,11 @@ func agentDocumentEditInput(input AIInput) DocumentEditInput {
 		instruction = input.PendingEdit.Instruction
 		feedback = append(feedback, input.Question)
 	}
+	sourceText := ""
+	sourceFetched := false
+	if input.prepared != nil {
+		sourceText, sourceFetched = researchSourceText(input.prepared.MCPData)
+	}
 	history := make([]SupplementTurn, 0, len(input.History))
 	for _, turn := range input.History {
 		history = append(history, SupplementTurn{Question: turn.Question, Answer: turn.Answer})
@@ -115,6 +120,8 @@ func agentDocumentEditInput(input AIInput) DocumentEditInput {
 		SkillIDs:        input.SkillIDs,
 		Anchor:          input.Anchor,
 		Stream:          true,
+		SourceText:      sourceText,
+		RequireSource:   sourceFetched && requiresSourceVerbatim(input.Question),
 	}
 }
 

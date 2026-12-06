@@ -84,27 +84,27 @@ func TestSearchWebToolFindsThenVerifiesBeforeEdit(t *testing.T) {
 	}()
 
 	var searches, fetches atomic.Int32
+	verified := strings.Repeat("VERIFIED_ORIGINAL_PASSAGE 经过页面核对后的正文，这一段来自实际抓取的页面内容。", 6)
 	webSearchFetcher = func(_ context.Context, query string) ([]webSearchResult, error) {
 		searches.Add(1)
 		if !strings.Contains(query, "春雪") {
 			t.Fatalf("unexpected search query: %s", query)
 		}
-		return []webSearchResult{{
-			Title:   "丰饶之海 春雪 全文",
-			URL:     "https://example.com/book",
-			Snippet: "SEARCH_INDEX_ONLY 只用于定位",
-		}}, nil
+		return []webSearchResult{
+			{Title: "丰饶之海 春雪 全文", URL: "https://example.com/book", Snippet: "SEARCH_INDEX_ONLY 只用于定位"},
+			{Title: "丰饶之海 春雪 第一章", URL: "https://example.com/book/chapter", Snippet: "SEARCH_INDEX_ONLY 只用于定位"},
+		}, nil
 	}
 	webPageFetcher = func(_ context.Context, raw string) (webPage, error) {
 		fetches.Add(1)
-		if raw != "https://example.com/book" {
+		if raw != "https://example.com/book" && raw != "https://example.com/book/chapter" {
 			t.Fatalf("unexpected fetch URL: %s", raw)
 		}
 		return webPage{
 			URL:   raw,
 			Host:  "example.com",
 			Title: "丰饶之海 春雪",
-			Text:  "VERIFIED_ORIGINAL_PASSAGE 经过页面核对后的正文。",
+			Text:  verified,
 		}, nil
 	}
 
@@ -129,6 +129,11 @@ func TestSearchWebToolFindsThenVerifiesBeforeEdit(t *testing.T) {
 					t.Error("search result did not reach the planner")
 				}
 				writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/book"}`, Reason: "打开候选页面核对正文"})
+			case 3:
+				if !strings.Contains(prompt, "VERIFIED_ORIGINAL_PASSAGE") {
+					t.Error("verified page content did not reach the planner")
+				}
+				writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/book/chapter"}`, Reason: "打开章节正文页核对"})
 			default:
 				if !strings.Contains(prompt, "VERIFIED_ORIGINAL_PASSAGE") {
 					t.Error("verified page content did not reach the planner")
@@ -141,7 +146,7 @@ func TestSearchWebToolFindsThenVerifiesBeforeEdit(t *testing.T) {
 			}
 			writeDocumentEditPlan(w, DocumentEditPlan{
 				Summary: "补充核对后的原文",
-				Edits:   []DocumentEditOperation{{Op: "insert_after", Find: "# Title", Content: "\n\nVERIFIED_ORIGINAL_PASSAGE 经过页面核对后的正文。"}},
+				Edits:   []DocumentEditOperation{{Op: "insert_after", Find: "# Title", Content: "\n\n" + verified}},
 			})
 		default:
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -155,7 +160,7 @@ func TestSearchWebToolFindsThenVerifiesBeforeEdit(t *testing.T) {
 	if response.Code != 200 || strings.Contains(response.Body.String(), "event: error") {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	if searches.Load() != 1 || fetches.Load() != 1 {
+	if searches.Load() != 1 || fetches.Load() != 2 {
 		t.Fatalf("searches=%d fetches=%d", searches.Load(), fetches.Load())
 	}
 	if !strings.Contains(response.Body.String(), "VERIFIED_ORIGINAL_PASSAGE") || !strings.Contains(response.Body.String(), "event: tool") {
@@ -201,6 +206,8 @@ func TestMCPPlannerCannotSkipWebResearch(t *testing.T) {
 			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webSearchToolKey, Arguments: `{"query":"完整内容"}`, Reason: "搜索来源"})
 		case 3:
 			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/source"}`, Reason: "打开来源"})
+		case 4:
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/source/chapter"}`, Reason: "打开正文页"})
 		default:
 			writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "已核对"})
 		}
@@ -211,7 +218,7 @@ func TestMCPPlannerCannotSkipWebResearch(t *testing.T) {
 	if response.Code != 200 || strings.Contains(response.Body.String(), "event: error") {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	if searches.Load() != 1 || fetches.Load() != 1 {
+	if searches.Load() != 1 || fetches.Load() != 2 {
 		t.Fatalf("forced research calls searches=%d fetches=%d", searches.Load(), fetches.Load())
 	}
 }
