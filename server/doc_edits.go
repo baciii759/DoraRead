@@ -40,6 +40,8 @@ type DocumentEditInput struct {
 	SkillIDs        []string         `json:"skillIds"`
 	Anchor          AIAnchor         `json:"anchor,omitempty"`
 	Stream          bool             `json:"stream"`
+	SourceText      string           `json:"-"`
+	RequireSource   bool             `json:"-"`
 }
 
 type DocumentEditOperation struct {
@@ -814,6 +816,9 @@ func (s *Server) serveDocumentEditWithTrace(w http.ResponseWriter, r *http.Reque
 		var edited DocumentEditResult
 		if len(issues) == 0 {
 			edited, issues = applyDocumentEditPlan([]byte(draft), plan)
+		}
+		if len(issues) == 0 && input.RequireSource {
+			issues = validateDocumentEditSources(plan, input.SourceText)
 		}
 		if len(issues) > 0 {
 			if llmSpan != nil {

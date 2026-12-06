@@ -39,14 +39,7 @@ func requiresWebResearch(question string, attachmentIDs []string) bool {
 			return true
 		}
 	}
-	needsFullText := false
-	for _, marker := range []string{"原文", "全文", "完整内容", "全书"} {
-		if strings.Contains(question, marker) {
-			needsFullText = true
-			break
-		}
-	}
-	if !needsFullText {
+	if !requiresSourceVerbatim(question) {
 		return false
 	}
 	for _, marker := range []string{"补充", "添加", "写入", "编辑", "修改", "整理", "沉淀", "到文档"} {
