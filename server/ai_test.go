@@ -41,10 +41,22 @@ func TestAIModelsMetadataAndReasoningValidation(t *testing.T) {
 }
 
 func setupAI(t *testing.T, handler http.HandlerFunc) (*Server, Object) {
+	return setupAIWithPlanner(t, handler, nil)
+}
+
+func setupAIWithPlanner(t *testing.T, handler, planner http.HandlerFunc) (*Server, Object) {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/models" {
 			jsonResponse(w, 200, AIModels{Default: "test-model", Models: []string{"test-model", "other-model"}})
+			return
+		}
+		if aiRequestFormatName(r) == "mcp_tool_decision" {
+			if planner != nil {
+				planner(w, r)
+			} else {
+				writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "无需工具"})
+			}
 			return
 		}
 		handler(w, r)
@@ -57,6 +69,35 @@ func setupAI(t *testing.T, handler http.HandlerFunc) (*Server, Object) {
 		t.Fatal(err)
 	}
 	return s, Object{"path": "cloud:" + doc.ID, "version": doc.Version, "model": "test-model", "question": "Explain this passage", "anchor": Object{"quote": "Selected passage.", "prefix": "", "suffix": ""}, "history": []any{}}
+}
+
+func aiRequestFormatName(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		return jsonFormatName(r.FormValue("format"))
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return ""
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var payload struct {
+		Format map[string]any `json:"format"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	name, _ := payload.Format["name"].(string)
+	return name
+}
+
+func jsonFormatName(raw string) string {
+	var payload struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal([]byte(raw), &payload) != nil {
+		return ""
+	}
+	return payload.Name
 }
 func TestAIRequiresAuthenticationAndValidSelection(t *testing.T) {
 	calls := 0

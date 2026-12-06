@@ -89,7 +89,7 @@ func TestMCPToolsFeedAnswerAndReviewableDocumentEdit(t *testing.T) {
 				}
 				return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "Fixture fact: a cache uses a stable prefix."}}}, nil
 			})
-			s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+			handler := func(w http.ResponseWriter, r *http.Request) {
 				var body Object
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				format, _ := body["format"].(map[string]any)
@@ -121,7 +121,8 @@ func TestMCPToolsFeedAnswerAndReviewableDocumentEdit(t *testing.T) {
 					w.Header().Set("Content-Type", "text/event-stream")
 					fmt.Fprint(w, "event: delta\ndata: {\"text\":\"Based on the tool result.\"}\n\nevent: done\ndata: {}\n\n")
 				}
-			})
+			}
+			s, input := setupAIWithPlanner(t, handler, handler)
 			if action == "answer" {
 				registry := httptest.NewServer(newDoraFixture())
 				defer registry.Close()
@@ -155,9 +156,10 @@ func TestMCPCancellationReachesTool(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	var id string
-	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
 		writeMCPDecision(w, mcpDecision{Action: "call", Tool: id + ":lookup", Arguments: `{"query":"cache"}`})
-	})
+	}
+	s, input := setupAIWithPlanner(t, handler, handler)
 	id = testMCPConfig(t, s, upstream.URL).ID
 	input["mcpIds"] = []string{id}
 	ctx, cancel := context.WithCancel(context.Background())

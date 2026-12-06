@@ -197,20 +197,18 @@ func (s *Server) serveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "edit" {
-		if len(input.MCPIDs) > 0 || preparedHasWebContext(prepared) {
-			ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
-			defer cancel()
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(490 * time.Second))
-			prepared, err = s.prepareMCPAnswer(ctx, prepared, trace, func(activity MCPActivity) error {
-				return supplementEvent(w, http.NewResponseController(w), "tool", activity)
-			})
-			if err != nil {
-				trace.finish("", err)
-				sendAIStreamError(w, err)
-				return
-			}
-			input.prepared = prepared
+		ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
+		defer cancel()
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(490 * time.Second))
+		prepared, err = s.prepareMCPAnswer(ctx, prepared, trace, func(activity MCPActivity) error {
+			return supplementEvent(w, http.NewResponseController(w), "tool", activity)
+		})
+		if err != nil {
+			trace.finish("", err)
+			sendAIStreamError(w, err)
+			return
 		}
+		input.prepared = prepared
 		s.serveDocumentEditWithTrace(w, r, agentDocumentEditInput(input), trace, true, true)
 		return
 	}

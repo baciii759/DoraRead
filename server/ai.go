@@ -501,22 +501,24 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 10*time.Second))
-	if len(input.MCPIDs) > 0 || preparedHasWebContext(prepared) {
-		if !streamStarted {
-			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store, no-transform")
-			w.Header().Set("X-Accel-Buffering", "no")
-			w.WriteHeader(200)
-			streamStarted = true
-			_ = http.NewResponseController(w).Flush()
-		}
-		prepared, err = s.prepareMCPAnswer(ctx, prepared, trace, func(activity MCPActivity) error {
-			return supplementEvent(w, http.NewResponseController(w), "tool", activity)
-		})
-		if err != nil {
-			failTrace(err)
+	startStream := func() {
+		if streamStarted {
 			return
 		}
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store, no-transform")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(200)
+		streamStarted = true
+		_ = http.NewResponseController(w).Flush()
+	}
+	prepared, err = s.prepareMCPAnswer(ctx, prepared, trace, func(activity MCPActivity) error {
+		startStream()
+		return supplementEvent(w, http.NewResponseController(w), "tool", activity)
+	})
+	if err != nil {
+		failTrace(err)
+		return
 	}
 	llmSpan := trace.startSpan(doraeval.SpanLLM, "chat "+input.Model, prepared.Prompt)
 	ctx = withCallTrace(ctx, trace, llmSpan, "answer", prepared.Plan)
@@ -528,9 +530,7 @@ func (s *Server) serveAnswerWithTrace(w http.ResponseWriter, r *http.Request, in
 	}
 
 	defer response.Body.Close()
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store, no-transform")
-	w.Header().Set("X-Accel-Buffering", "no")
+	startStream()
 	controller := http.NewResponseController(w)
 	_ = supplementEvent(w, controller, "context", contextPlanMetadata(prepared.Plan))
 	streamTrace := &tracedSSE{span: llmSpan}

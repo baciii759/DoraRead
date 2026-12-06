@@ -30,17 +30,6 @@ func TestHTMLToTextKeepsReadableContent(t *testing.T) {
 	}
 }
 
-func TestQuestionURLsFollowRecentLink(t *testing.T) {
-	history := []AITurn{{Question: "https://github.com/yetone/magpie 可以看到这个链接的内容吗", Answer: "..."}}
-	urls := questionURLs("你直接浏览 github 页面", history)
-	if len(urls) != 1 || urls[0] != "https://github.com/yetone/magpie" {
-		t.Fatalf("urls = %#v", urls)
-	}
-	if urls = questionURLs("今天天气怎么样", history); len(urls) != 0 {
-		t.Fatalf("unrelated question fetched links: %#v", urls)
-	}
-}
-
 func TestFetchWebPageRejectsLoopback(t *testing.T) {
 	if _, err := fetchWebPage(context.Background(), "http://127.0.0.1:8080/health"); err == nil {
 		t.Fatal("loopback address was fetched")
@@ -50,28 +39,54 @@ func TestFetchWebPageRejectsLoopback(t *testing.T) {
 	}
 }
 
-func TestWebPageContentIsInjectedIntoPrompt(t *testing.T) {
+func TestWebFetchToolIsAvailableWithoutQuestionURL(t *testing.T) {
 	previous := webPageFetcher
-	webPageFetcher = func(_ context.Context, raw string) (webPage, error) {
-		return webPage{URL: raw, Host: "example.com", Title: "示例页面", Text: "WEB_PAGE_MARKER 页面正文"}, nil
-	}
 	defer func() { webPageFetcher = previous }()
-	prompt := ""
-	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+	var fetches atomic.Int32
+	webPageFetcher = func(_ context.Context, raw string) (webPage, error) {
+		fetches.Add(1)
+		if raw != "https://example.com/latest" {
+			return webPage{}, fmt.Errorf("unexpected URL %s", raw)
+		}
+		return webPage{URL: raw, Host: "example.com", Title: "最新页面", Text: "DEFAULT_TOOL_MARKER 页面正文"}, nil
+	}
+	var planned atomic.Int32
+	catalogPrompt := ""
+	finalPrompt := ""
+	main := func(w http.ResponseWriter, r *http.Request) {
 		var body Object
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		prompt, _ = body["prompt"].(string)
+		if body["format"] == nil {
+			finalPrompt, _ = body["prompt"].(string)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("event: delta\ndata: {\"text\":\"answer\"}\n\nevent: done\ndata: {}\n\n"))
-	})
-	input["question"] = "请看看 https://example.com/notes 这个链接的内容"
+	}
+	planner := func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if planned.Add(1) == 1 {
+			catalogPrompt, _ = body["prompt"].(string)
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/latest"}`, Reason: "读取需要的网页"})
+			return
+		}
+		writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "信息已足够"})
+	}
+	s, input := setupAIWithPlanner(t, main, planner)
+	input["question"] = "帮我查一下最新的公开内容"
 	if w := call(t, s, "POST", "/api/ai/ask", input, true); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	for _, expected := range []string{"网页内容", "WEB_PAGE_MARKER", "https://example.com/notes", "示例页面"} {
-		if !strings.Contains(prompt, expected) {
-			t.Fatalf("prompt is missing %q", expected)
+	for _, expected := range []string{webFetchToolKey, "fetch_web_page"} {
+		if !strings.Contains(catalogPrompt, expected) {
+			t.Fatalf("default tool catalog is missing %q", expected)
 		}
+	}
+	if !strings.Contains(finalPrompt, "DEFAULT_TOOL_MARKER") {
+		t.Fatalf("tool result missing from final prompt: %s", finalPrompt)
+	}
+	if fetches.Load() != 1 {
+		t.Fatalf("fetches = %d, want 1", fetches.Load())
 	}
 }
 
@@ -166,26 +181,30 @@ func TestAgentFollowsPageLinksWithWebTool(t *testing.T) {
 	}
 	var planned atomic.Int32
 	finalPrompt := ""
-	s, input := setupAI(t, func(w http.ResponseWriter, r *http.Request) {
+	main := func(w http.ResponseWriter, r *http.Request) {
 		var body Object
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		format, _ := body["format"].(map[string]any)
 		prompt, _ := body["prompt"].(string)
-		switch format["name"] {
-		case "agent_route":
+		if format["name"] == "agent_route" {
 			writeAgentRouteDecision(w, "answer")
-		case "mcp_tool_decision":
-			if planned.Add(1) == 1 {
-				writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/file.go"}`, Reason: "打开目录里的文件"})
-			} else {
-				writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "内容已足够"})
-			}
-		default:
-			finalPrompt = prompt
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "event: delta\ndata: {\"text\":\"FILE_CONTENT_MARKER answer\"}\n\nevent: done\ndata: {}\n\n")
+			return
 		}
-	})
+		finalPrompt = prompt
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: delta\ndata: {\"text\":\"FILE_CONTENT_MARKER answer\"}\n\nevent: done\ndata: {}\n\n")
+	}
+	planner := func(w http.ResponseWriter, r *http.Request) {
+		switch planned.Add(1) {
+		case 1:
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/dir"}`, Reason: "先打开目录"})
+		case 2:
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/file.go"}`, Reason: "打开目录里的文件"})
+		default:
+			writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "内容已足够"})
+		}
+	}
+	s, input := setupAIWithPlanner(t, main, planner)
 	input["question"] = "打开 https://example.com/dir 继续查看 file.go 的内容"
 	response := call(t, s, "POST", "/api/ai/agent", input, true)
 	if response.Code != 200 || strings.Contains(response.Body.String(), "event: error") {
