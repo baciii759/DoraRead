@@ -77,16 +77,16 @@ func validateDocumentEditSources(plan DocumentEditPlan, sourceText string) []sup
 		return nil
 	}
 	source := normalizeSourceText(sourceText)
-	grounded, groundedRunes := 0, 0
+	grounded := 0
 	if source != "" {
 		for _, clause := range clauses {
 			if clauseGrounded(source, clause) {
 				grounded++
-				groundedRunes += utf8.RuneCountInString(clause)
 			}
 		}
 	}
-	if grounded*2 >= len(clauses) && groundedRunes >= minGroundedSourceRunes {
+	contentRunes := utf8.RuneCountInString(normalizeSourceText(added.String()))
+	if grounded*2 >= len(clauses) && contentRunes >= minGroundedSourceRunes {
 		return nil
 	}
 	return []supplementValidationIssue{{
