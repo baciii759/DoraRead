@@ -26,7 +26,7 @@ async function expectClickable(locator) {
 
 test.describe.serial('Dropdown clipping and scroll regression', () => {
   test.beforeAll(async () => {
-    directory = await realpath(await mkdtemp(path.join(tmpdir(), 'folio-menus-')));
+    directory = await realpath(await mkdtemp(path.join(tmpdir(), 'doraread-menus-')));
     const documentPath = path.join(directory, '阅读记录.md');
     const anotherPath = path.join(directory, '另一份文档.md');
     await writeFile(documentPath, '# 阅读记录\n\n这是评论对应的原文。\n\n## 第二节\n\n正文保持原来的位置。');
@@ -40,7 +40,7 @@ test.describe.serial('Dropdown clipping and scroll regression', () => {
         messages: Array.from({ length: 14 }, (_, i) => ({ id: `message-${i}`, author: '读者', createdAt: 1000 + i, text: `第 ${i + 1} 条补充。这是一段用来确认评论菜单不会影响滚动区域的文字。` })) }],
     });
     store.state.session = { paths: [documentPath], active: documentPath }; store.flush();
-    app = await electron.launch({ args: [project], env: { ...process.env, FOLIO_ALLOW_MULTIPLE: '1', FOLIO_DATA_DIR: path.join(directory, 'data') } });
+    app = await electron.launch({ args: [project], env: { ...process.env, DORAREAD_ALLOW_MULTIPLE: '1', DORAREAD_DATA_DIR: path.join(directory, 'data') } });
     page = await app.firstWindow();
     await expect(page.locator('.loading-screen')).toHaveCount(0);
     await expect(page.locator('.markdown-body h1')).toHaveText('阅读记录');
@@ -123,7 +123,7 @@ test.describe.serial('Dropdown clipping and scroll regression', () => {
     // A queued event from revealing a partially clipped trigger must not dismiss it.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expectClickable(page.locator('.recent-context').getByRole('menuitem', { name: '移出最近列表', exact: true }));
-    await page.screenshot({ path: path.join(project, 'docs/screenshots/folio-menu-fixed.png'), animations: 'disabled' });
+    await page.screenshot({ path: path.join(project, 'docs/screenshots/doraread-menu-fixed.png'), animations: 'disabled' });
     await expect(page.locator('.recent-context')).toBeVisible();
   });
 });

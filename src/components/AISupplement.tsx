@@ -3,7 +3,7 @@ import { Check, Loader2, Sparkles, Square } from 'lucide-react';
 import { request } from '../cloud/bridge';
 import { streamSupplement, supplementConversation, type AIContext, type AIResult, type ChatPage, type ModelCatalog, type OutlineSection, type SupplementMode, type SupplementPreview, type SupplementStreamEvent, type SupplementTurn } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
-import { folio } from '../platform';
+import { doraread } from '../platform';
 import { StyledSelect } from './UI';
 
 export default function AISupplement({ context, result, skillIds, model, history = [], dirty, onApply, onBusy }: {
@@ -159,7 +159,7 @@ export default function AISupplement({ context, result, skillIds, model, history
       <div className="supplement-target"><span>{preview.action === 'mixed' ? '整理补充' : preview.action === 'new' ? '新增问题' : '补充已有问题'}</span><strong>{preview.targetTitle}</strong></div>
       {preview.summary && <p className="ai-note">{preview.summary}</p>}
       {preview.renumbered && <p className="ai-note">后续问题编号将自动顺延。</p>}
-      <article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: previewHTML }}/>
+      <article className="markdown-body" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void doraread.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: previewHTML }}/>
       <details><summary>查看整合后的全文</summary><pre>{preview.content}</pre></details>
       <div className="supplement-save"><button className="primary-button" disabled={saving || dirty} onClick={() => void apply()}>{saving ? <Loader2 size={14} className="spin"/> : <Check size={14}/>}保存补充</button></div>
     </div>}

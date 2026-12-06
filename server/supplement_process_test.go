@@ -80,7 +80,7 @@ func TestSupplementProcessReportsRepairAndPreview(t *testing.T) {
 	if !strings.Contains(resp.Body.String(), "event: done") {
 		t.Fatal(resp.Body.String())
 	}
-	events := supplementTraceEvents(t, fixture, resp.Header().Get("X-Folio-Trace-ID"), 1)
+	events := supplementTraceEvents(t, fixture, resp.Header().Get("X-DoraRead-Trace-ID"), 1)
 	var stages []string
 	for _, e := range events {
 		stages = append(stages, e.Attributes.Stage)
@@ -153,7 +153,7 @@ func TestSupplementProcessReportsInterruptedDelivery(t *testing.T) {
 				w.cancel = cancel
 			}
 			s.serveSupplement(w, r)
-			events := supplementTraceEvents(t, fixture, w.Header().Get("X-Folio-Trace-ID"), 2)
+			events := supplementTraceEvents(t, fixture, w.Header().Get("X-DoraRead-Trace-ID"), 2)
 			if last := events[len(events)-1].Attributes; last.Stage != tc.outcome || calls != tc.calls || (tc.cancel && last.GeneratedChars == 0) {
 				t.Fatalf("terminal stage=%+v, calls=%d", last, calls)
 			}

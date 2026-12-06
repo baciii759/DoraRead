@@ -20,7 +20,7 @@ func TestReceiverAuthenticatesBeforeReadingArtifacts(t *testing.T) {
 	deployer, ops, _, _ := deployFixture(t)
 	receiver := &Receiver{cfg: deployer.cfg, verifier: verifier, deployer: deployer, uploads: make(chan struct{}, 2)}
 	for _, authorization := range []string{"", "Bearer not-a-jwt"} {
-		r := httptest.NewRequest("POST", "http://127.0.0.1/_folio/release", nil)
+		r := httptest.NewRequest("POST", "http://127.0.0.1/_doraread/release", nil)
 		r.Body = unreadableBody{}
 		r.Header.Set("Authorization", authorization)
 		w := httptest.NewRecorder()
@@ -41,9 +41,9 @@ func TestReceiverBindsArtifactToSignedIdentityAndSupportsDeployRetries(t *testin
 	sum := sha256.Sum256(data)
 	claims := fixtureClaims()
 	claims.RunAttempt = "2"
-	r := httptest.NewRequest("POST", "http://127.0.0.1/_folio/release", bytes.NewReader(data))
+	r := httptest.NewRequest("POST", "http://127.0.0.1/_doraread/release", bytes.NewReader(data))
 	r.Header.Set("Authorization", "Bearer "+signedToken(t, key, claims, "RS256"))
-	r.Header.Set("X-Folio-Artifact-SHA256", hex.EncodeToString(sum[:]))
+	r.Header.Set("X-DoraRead-Artifact-SHA256", hex.EncodeToString(sum[:]))
 	w := httptest.NewRecorder()
 	receiver.ServeHTTP(w, r)
 	if w.Code != 200 || ops.stops != 1 {
@@ -57,9 +57,9 @@ func TestReceiverBindsArtifactToSignedIdentityAndSupportsDeployRetries(t *testin
 		t.Fatal(err)
 	}
 	claims.RepositoryID = "987654"
-	r = httptest.NewRequest("POST", "http://127.0.0.1/_folio/release", io.NopCloser(bytes.NewReader(data)))
+	r = httptest.NewRequest("POST", "http://127.0.0.1/_doraread/release", io.NopCloser(bytes.NewReader(data)))
 	r.Header.Set("Authorization", "Bearer "+signedToken(t, key, claims, "RS256"))
-	r.Header.Set("X-Folio-Artifact-SHA256", hex.EncodeToString(sum[:]))
+	r.Header.Set("X-DoraRead-Artifact-SHA256", hex.EncodeToString(sum[:]))
 	w = httptest.NewRecorder()
 	receiver.ServeHTTP(w, r)
 	if w.Code != 401 || ops.stops != 1 {

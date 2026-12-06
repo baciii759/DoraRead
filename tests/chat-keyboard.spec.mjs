@@ -14,17 +14,17 @@ let directory, service, upstream, browser, context, page;
 let requests, releaseResponse;
 
 test.beforeAll(async () => {
-  directory = await mkdtemp(path.join(tmpdir(), 'folio-keyboard-'));
+  directory = await mkdtemp(path.join(tmpdir(), 'doraread-keyboard-'));
   upstream = createServer((_request, response) => {
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify({ default_model: 'test-model', models: ['test-model'] }));
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-  const executable = path.join(project, 'deploy/folio-server-local');
+  const executable = path.join(project, 'deploy/doraread-server-local');
   const initialized = spawnSync(executable, ['-data', directory, '-init'], { input: JSON.stringify(credentials), encoding: 'utf8' });
   expect(initialized.status, initialized.stderr).toBe(0);
   service = spawn(executable, ['-data', directory, '-origin', origin, '-listen', '127.0.0.1:4399', '-static', path.join(project, 'dist'), '-examples', path.join(project, 'examples')], {
-    env: { ...process.env, FOLIO_AI_BRIDGE: `http://127.0.0.1:${upstream.address().port}` }, stdio: 'ignore',
+    env: { ...process.env, DORAREAD_AI_BRIDGE: `http://127.0.0.1:${upstream.address().port}` }, stdio: 'ignore',
   });
   await expect.poll(async () => { try { return (await fetch(origin + '/api/health')).status; } catch { return 0; } }).toBe(200);
   browser = await chromium.launch({ channel: 'chrome', headless: true });

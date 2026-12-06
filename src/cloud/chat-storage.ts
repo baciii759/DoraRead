@@ -1,19 +1,19 @@
 import { ApiError, request } from './bridge';
 import type { ChatTurn, ChatSession } from './ai';
 
-const key='folio-chat-outbox';
+const key='doraread-chat-outbox';
 const pending=new Map<string,ChatTurn>();
 const posting=new Map<string,Promise<ChatTurn>>();
 const paused=new Set<string>();
 try { const values=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(values)) for(const turn of values) if(turn?.id&&turn?.context?.path&&typeof turn.answer==='string') pending.set(turn.id,turn); } catch { /* Existing in-component drafts remain a separate recovery source. */ }
 const persist=()=>localStorage.setItem(key,JSON.stringify([...pending.values()]));
 export const pendingChatTurns=(path:string,sessionId:string)=>[...pending.values()].filter(turn=>turn.context.path===path&&turn.sessionId===sessionId);
-export function sessionChanged(session:ChatSession){window.dispatchEvent(new CustomEvent('folio-chat-session-changed',{detail:session}));}
-export function acknowledgeChatTurn(turn:ChatTurn){paused.delete(turn.id);pending.delete(turn.id);try{persist();}catch{/* Cloud copy is authoritative after acknowledgement. */}window.dispatchEvent(new CustomEvent('folio-chat-turn-saved',{detail:{...turn,synced:true}}));}
+export function sessionChanged(session:ChatSession){window.dispatchEvent(new CustomEvent('doraread-chat-session-changed',{detail:session}));}
+export function acknowledgeChatTurn(turn:ChatTurn){paused.delete(turn.id);pending.delete(turn.id);try{persist();}catch{/* Cloud copy is authoritative after acknowledgement. */}window.dispatchEvent(new CustomEvent('doraread-chat-turn-saved',{detail:{...turn,synced:true}}));}
 export function saveChatTurn(turn:ChatTurn):Promise<ChatTurn>{
  const active=posting.get(turn.id);if(active)return active;
  paused.delete(turn.id);pending.set(turn.id,{...turn,synced:false});try{persist();}catch{/* The sidebar also retains its draft and reports storage failures. */}
- window.dispatchEvent(new CustomEvent('folio-chat-turn-pending',{detail:turn}));
+ window.dispatchEvent(new CustomEvent('doraread-chat-turn-pending',{detail:turn}));
  const work=(async()=>{
   try{const saved=await request<ChatTurn>('/api/ai/conversations','POST',{path:turn.context.path,turn});acknowledgeChatTurn(saved);return saved;}
   catch(error){

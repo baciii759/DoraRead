@@ -1,9 +1,9 @@
 {
     admin 127.0.0.1:2019
-    default_sni {$FOLIO_HOST}
+    default_sni {$DORAREAD_HOST}
 }
 
-{$FOLIO_HOST} {
+{$DORAREAD_HOST} {
     tls {
         issuer acme {
             dir https://acme-v02.api.letsencrypt.org/directory
@@ -16,8 +16,8 @@
         X-Content-Type-Options "nosniff"
         Referrer-Policy "same-origin"
     }
-    @folio_release path /_folio/release /_folio/release/status
-    handle @folio_release {
+    @doraread_release path /_doraread/release /_doraread/release/status
+    handle @doraread_release {
         request_body {
             max_size 128MB
         }

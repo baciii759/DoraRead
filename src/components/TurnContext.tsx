@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { turnContexts, type TraceObservation, type TurnContexts } from '../cloud/context';
-import { folio } from '../platform';
+import { doraread } from '../platform';
 
 interface Props { path: string; sessionId?: string; turnId: string; traceId?: string }
 const pretty = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
@@ -39,7 +39,7 @@ export default function TurnContext({ path, sessionId, turnId, traceId }: Props)
       <div className="turn-context-filter"><span>{calls.length} 个步骤 · {calls.filter(item => item.call.status === 'ERROR').length} 个异常</span><label><input type="checkbox" checked={onlyErrors} onChange={event => setOnlyErrors(event.target.checked)}/>只看异常</label></div>
       {onlyErrors && !visibleCalls.length && <p className="context-notice">本轮没有异常步骤。</p>}
       <div className="turn-context-layout"><nav aria-label="本轮调用步骤">{visibleCalls.map(({ call, trace }) => <button type="button" key={`${trace.id}:${call.id}`} className={`${call.id === current?.call.id ? 'is-selected ' : ''}${call.status === 'ERROR' ? 'is-error' : ''}`} onClick={() => setSelected(call.id)}><span>{call.name}</span><small>{call.type} · {call.status} · {call.latency_ms} ms</small></button>)}</nav>
-        {current && <article className="turn-context-detail"><div className="turn-context-title"><strong>{current.call.name}</strong><button type="button" className="subtle-button" onClick={() => void folio.external(new URL(`/agenteval/#/traces/${encodeURIComponent(current.trace.id)}`, location.origin).href)}><ExternalLink size={13}/>DoraEval</button></div>
+        {current && <article className="turn-context-detail"><div className="turn-context-title"><strong>{current.call.name}</strong><button type="button" className="subtle-button" onClick={() => void doraread.external(new URL(`/agenteval/#/traces/${encodeURIComponent(current.trace.id)}`, location.origin).href)}><ExternalLink size={13}/>DoraEval</button></div>
           <p className="context-note">Trace {current.trace.id}<br/>Span {current.call.id}{current.call.parent_observation_id && <> · 父步骤 {current.call.parent_observation_id}</>}</p>
           {current.call.status_message && <p className="context-error">{current.call.status_message}</p>}
           {attribute(current.call, 'doraeval.error') !== undefined && <details open><summary>异常详情与调用栈</summary><pre tabIndex={0}>{pretty(attribute(current.call, 'doraeval.error'))}</pre></details>}

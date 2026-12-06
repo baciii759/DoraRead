@@ -20,7 +20,7 @@ bind-address: 127.0.0.1
 external-controller: 127.0.0.1:19091
 secret: private-controller-secret
 proxies: []
-rules: [MATCH,FOLIO-OPENAI]
+rules: [MATCH,DORAREAD-OPENAI]
 `
 
 func TestSubscriptionImportsOnlyMatchingNodes(t *testing.T) {
@@ -130,7 +130,7 @@ func TestSubscriptionErrorsDoNotDiscloseTokens(t *testing.T) {
 func TestPrivateSubscriptionSettings(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "settings.json")
-	cfg := settings{SubscriptionURL: "https://subscription.invalid/?token=private", ConfigPath: filepath.Join(dir, "config.yaml"), DataDirectory: dir, MihomoBinary: "/opt/folio/bin/mihomo", ProxyURL: "http://127.0.0.1:17890", NodePattern: "US"}
+	cfg := settings{SubscriptionURL: "https://subscription.invalid/?token=private", ConfigPath: filepath.Join(dir, "config.yaml"), DataDirectory: dir, MihomoBinary: "/opt/doraread/bin/mihomo", ProxyURL: "http://127.0.0.1:17890", NodePattern: "US"}
 	data, _ := json.Marshal(cfg)
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)

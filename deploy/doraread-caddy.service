@@ -1,0 +1,25 @@
+[Unit]
+Description=DoraRead HTTPS gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=doraread
+Group=doraread
+EnvironmentFile=/etc/doraread/doraread.env
+Environment=HOME=/var/lib/doraread-caddy
+Environment=XDG_DATA_HOME=/var/lib/doraread-caddy/data
+Environment=XDG_CONFIG_HOME=/var/lib/doraread-caddy/config
+ExecStart=/opt/doraread/bin/caddy run --config /opt/doraread/Caddyfile --adapter caddyfile
+ExecReload=/opt/doraread/bin/caddy reload --config /opt/doraread/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=3
+UMask=0077
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

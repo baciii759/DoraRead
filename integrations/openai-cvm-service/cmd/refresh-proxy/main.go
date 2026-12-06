@@ -132,7 +132,7 @@ func candidateConfig(current, subscription []byte, pattern string) ([]byte, int,
 		return nil, 0, errors.New("a private loopback proxy controller is required")
 	}
 	base["proxies"] = nodes
-	base["proxy-groups"] = []map[string]any{{"name": "FOLIO-OPENAI", "type": "fallback", "proxies": names, "url": "https://api.openai.com/v1/models", "expected-status": 401, "interval": 60, "timeout": 6000, "lazy": false}}
+	base["proxy-groups"] = []map[string]any{{"name": "DORAREAD-OPENAI", "type": "fallback", "proxies": names, "url": "https://api.openai.com/v1/models", "expected-status": 401, "interval": 60, "timeout": 6000, "lazy": false}}
 	// Only nodes are taken from the subscription. Its rules, listeners, providers,
 	// DNS and controller settings never replace the locally managed configuration.
 	data, err := yaml.Marshal(base)
@@ -143,7 +143,7 @@ func candidateConfig(current, subscription []byte, pattern string) ([]byte, int,
 }
 
 func atomicWrite(file string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(file), ".folio-write-")
+	f, err := os.CreateTemp(filepath.Dir(file), ".doraread-write-")
 	if err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func run(ctx context.Context, cfg settings) (int, string, error) {
 }
 
 func main() {
-	file := flag.String("config", "/var/lib/folio/ai-proxy/subscription.json", "private subscription settings")
+	file := flag.String("config", "/var/lib/doraread/ai-proxy/subscription.json", "private subscription settings")
 	flag.Parse()
 	cfg, err := loadSettings(*file)
 	if err != nil {

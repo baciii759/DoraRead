@@ -101,7 +101,7 @@ func (s *Service) upstream(ctx context.Context, method, route, contentType strin
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
-	request.Header.Set("User-Agent", "Folio-OpenAI-CVM/1.0")
+	request.Header.Set("User-Agent", "DoraRead-OpenAI-CVM/1.0")
 	return s.client.Do(request)
 }
 
@@ -148,8 +148,8 @@ func upstreamError(response *http.Response) error {
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Header.Get("X-Folio-Diagnostics") == "1" {
-		w.Header().Set("X-Folio-Diagnostics", "1")
+	if r.Header.Get("X-DoraRead-Diagnostics") == "1" {
+		w.Header().Set("X-DoraRead-Diagnostics", "1")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	host := r.Host
@@ -266,7 +266,7 @@ func writeError(w http.ResponseWriter, err error) {
 	public := publicError(err)
 	payload := map[string]any{"error": errorPayload(public)}
 	var diagnostic *diagnosticError
-	if w.Header().Get("X-Folio-Diagnostics") == "1" && errors.As(err, &diagnostic) {
+	if w.Header().Get("X-DoraRead-Diagnostics") == "1" && errors.As(err, &diagnostic) {
 		payload["diagnostics"] = diagnosticPayload(diagnostic.Details)
 	}
 	jsonResponse(w, public.Status, payload)

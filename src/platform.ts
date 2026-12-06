@@ -1,12 +1,12 @@
 import { createCloudBridge } from './cloud/bridge';
-export const nativeFolio = window.folio;
-export const isDesktop = !!nativeFolio;
-export const isCloud = !nativeFolio || !!nativeFolio.cloud;
-const platform = nativeFolio?.platform;
+export const nativeDoraRead = window.doraread;
+export const isDesktop = !!nativeDoraRead;
+export const isCloud = !nativeDoraRead || !!nativeDoraRead.cloud;
+const platform = nativeDoraRead?.platform;
 const isMacOs = platform ? platform === 'darwin' : /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
 export const isWindows = platform ? platform === 'win32' : /Win/i.test(navigator.platform);
 export const modifierKey = isMacOs ? '⌘' : 'Ctrl';
-export const folio = isCloud ? createCloudBridge(nativeFolio) : nativeFolio;
+export const doraread = isCloud ? createCloudBridge(nativeDoraRead) : nativeDoraRead;
 document.documentElement.dataset.platform = isDesktop ? 'desktop' : 'web';
 document.documentElement.dataset.storage = isCloud ? 'cloud' : 'local';
 document.documentElement.dataset.os = isWindows ? 'windows' : isMacOs ? 'macos' : 'linux';

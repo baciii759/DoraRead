@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: folio-release-${{ github.ref }}
+  group: doraread-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -53,11 +53,11 @@ jobs:
         run: node scripts/build-release.mjs
       - name: Validate packaged release contract
         env:
-          FOLIO_TEST_ARTIFACT: ${{ github.workspace }}/deploy/release/folio-release.tar.gz
+          DORAREAD_TEST_ARTIFACT: ${{ github.workspace }}/deploy/release/doraread-release.tar.gz
         run: go -C integrations/cvm-release-agent test -run TestPackagedArtifactContract ./...
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: folio-${{ github.sha }}
+          name: doraread-${{ github.sha }}
           path: deploy/release/
           if-no-files-found: error
           overwrite: true
@@ -82,10 +82,11 @@ jobs:
           node-version: 22.22.0
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: folio-${{ github.sha }}
+          name: doraread-${{ github.sha }}
           path: deploy/release/
       - name: Authenticate, deploy and verify
         env:
+          DORAREAD_DEPLOY_HOST: ${{ secrets.DORAREAD_DEPLOY_HOST }}
           FOLIO_DEPLOY_HOST: ${{ secrets.FOLIO_DEPLOY_HOST }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/deploy-release.mjs

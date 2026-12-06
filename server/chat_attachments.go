@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -19,9 +18,9 @@ import (
 const defaultMaxChatAttachmentBytes = 512 << 20
 
 // The fixed product limit is gone; deployments can still lower or raise the
-// per-file ceiling through FOLIO_MAX_ATTACHMENT_BYTES.
+// per-file ceiling through DORAREAD_MAX_ATTACHMENT_BYTES.
 func maxChatAttachmentBytes() int64 {
-	value := strings.TrimSpace(os.Getenv("FOLIO_MAX_ATTACHMENT_BYTES"))
+	value := environment("MAX_ATTACHMENT_BYTES")
 	if value == "" {
 		return defaultMaxChatAttachmentBytes
 	}

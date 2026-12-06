@@ -6,7 +6,7 @@ import { request } from '../cloud/bridge';
 import { streamAgentTurn, type AIContext, type AIScope, type AISkill, type AITurn, type ChatPage, type ChatTurn, type ModelCatalog, type ChatSession, type SessionPage, type ChatAttachment, type CommentCitation, type AIReference, type PendingDocumentEdit } from '../cloud/ai';
 import { renderMarkdown } from '../lib/markdown';
 import { chatFileAccept } from '../cloud/chat-media';
-import { folio } from '../platform';
+import { doraread } from '../platform';
 import { IconButton, Modal, StyledSelect } from './UI';
 import { ToolPicker } from './ToolPicker';
 import { mcpServers, type MCPServer, type MCPActivity } from '../cloud/mcp';
@@ -49,7 +49,7 @@ interface QueuedAsk {
   skillIds: string[];
   edit?: { instruction: string; summary: string; previousContent: string; feedback: string[] };
 }
-const cacheKey = (path: string, sessionId: string) => 'folio-chat:' + path + ':' + sessionId;
+const cacheKey = (path: string, sessionId: string) => 'doraread-chat:' + path + ':' + sessionId;
 const editStatuses = new Set<AgentEditState['status']>(['generating', 'done', 'error', 'stopped', 'applied', 'discarded']);
 const asScope = (value: unknown): AIScope => value === 'selection' || value === 'none' ? value : 'document';
 function cachedEditStates(states: Record<string, AgentEditState>) {
@@ -65,11 +65,11 @@ function restoredEditStates(value: unknown): Record<string, AgentEditState> {
 }
 function restore(path: string, session: ChatSession): LocalDraft {
   let settings: Partial<LocalDraft> = {};
-  try { settings = JSON.parse(localStorage.getItem('folio-chat-settings:' + path) || '{}'); } catch { /* Use server defaults for a new topic. */ }
+  try { settings = JSON.parse(localStorage.getItem('doraread-chat-settings:' + path) || '{}'); } catch { /* Use server defaults for a new topic. */ }
   const empty: LocalDraft = { question: '', scope: 'document', model: settings.model || '', reasoningEffort: settings.reasoningEffort || '', skillIds: settings.skillIds, mcpIds: settings.mcpIds, pending: [], edits: {} };
   try {
     const own = localStorage.getItem(cacheKey(path, session.id));
-    const legacy = session.isDefault && !localStorage.getItem('folio-chat-migrated:' + path) ? localStorage.getItem('folio-chat:' + path) : null;
+    const legacy = session.isDefault && !localStorage.getItem('doraread-chat-migrated:' + path) ? localStorage.getItem('doraread-chat:' + path) : null;
     const cached = JSON.parse(own || legacy || 'null');
     if (!cached || typeof cached.question !== 'string' || !Array.isArray(cached.pending)) return { ...empty, pending: pendingChatTurns(path,session.id) };
     const pending = cached.pending.filter((turn: ChatTurn) => turn?.context?.path === path && (!turn.sessionId || turn.sessionId === session.id) && typeof turn.id === 'string' && typeof turn.question === 'string' && typeof turn.answer === 'string').map((turn: ChatTurn) => ({ ...turn, sessionId: session.id, synced: false, status: turn.status === 'generating' ? 'stopped' : turn.status }));
@@ -95,7 +95,7 @@ function restoreAppliedEdits(states: Record<string, AgentEditState>, applied: Re
 }
 function Answer({ text }: { text: string }) {
   const html = useMemo(() => renderMarkdown(text, '').html, [text]);
-  return <article className="markdown-body chat-answer" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void folio.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: html }}/>;
+  return <article className="markdown-body chat-answer" onClick={event => { const link = (event.target as Element).closest('a'); if (link) { event.preventDefault(); void doraread.external(link.href).catch(() => {}); } }} dangerouslySetInnerHTML={{ __html: html }}/>;
 }
 
 function ChatConversation(props: ConversationProps) {
@@ -241,11 +241,11 @@ function ChatConversation(props: ConversationProps) {
   }, [props.reference?.nonce]);
   useEffect(()=>{if(props.active&&props.reference&&loaded&&!loading)requestAnimationFrame(()=>inputRef.current?.focus({preventScroll:true}));},[props.reference?.nonce,loaded,loading]);
   useEffect(() => {
-    try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, mcpIds, pending, attachments, commentCitation: citation, edits: cachedEditStates(editStates) })); if(props.session.isDefault) localStorage.setItem('folio-chat-migrated:'+doc.path,'1'); localStorage.setItem('folio-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds,mcpIds})); setStorageError(false); }
+    try { localStorage.setItem(cacheKey(doc.path,props.session.id), JSON.stringify({ question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, mcpIds, pending, attachments, commentCitation: citation, edits: cachedEditStates(editStates) })); if(props.session.isDefault) localStorage.setItem('doraread-chat-migrated:'+doc.path,'1'); localStorage.setItem('doraread-chat-settings:'+doc.path,JSON.stringify({model,reasoningEffort,skillIds,mcpIds})); setStorageError(false); }
     catch { setStorageError(true); }
   }, [question, truncateHistory, anchor, anchorVersion, scope, model, reasoningEffort, skillIds, mcpIds, turns, editStates, doc.path, attachments, citation, props.session.id]);
   useEffect(()=>{props.onRetain(props.session.id,generating||!!routingTurn||uploading||pending.length>0);},[generating,routingTurn,uploading,pending.length,props.session.id,props.onRetain]);
-  useEffect(()=>{const receive=(event:Event)=>{const turn=(event as CustomEvent<ChatTurn>).detail;if(turn.context.path!==doc.path||turn.sessionId!==props.session.id)return;setTurns(current=>ordered([...new Map([...current,turn].map(item=>[item.id,item])).values()]));if(turn.synced)void request<ChatSession>('/api/ai/sessions/'+props.session.id).then(props.onSessionUpdate).catch(()=>{});};window.addEventListener('folio-chat-turn-saved',receive);window.addEventListener('folio-chat-turn-pending',receive);return()=>{window.removeEventListener('folio-chat-turn-saved',receive);window.removeEventListener('folio-chat-turn-pending',receive);};},[doc.path,props.session.id]);
+  useEffect(()=>{const receive=(event:Event)=>{const turn=(event as CustomEvent<ChatTurn>).detail;if(turn.context.path!==doc.path||turn.sessionId!==props.session.id)return;setTurns(current=>ordered([...new Map([...current,turn].map(item=>[item.id,item])).values()]));if(turn.synced)void request<ChatSession>('/api/ai/sessions/'+props.session.id).then(props.onSessionUpdate).catch(()=>{});};window.addEventListener('doraread-chat-turn-saved',receive);window.addEventListener('doraread-chat-turn-pending',receive);return()=>{window.removeEventListener('doraread-chat-turn-saved',receive);window.removeEventListener('doraread-chat-turn-pending',receive);};},[doc.path,props.session.id]);
   useEffect(() => {
     if (stickToBottom.current && props.active) { const scroller = scrollRef.current; if (scroller) scroller.scrollTop = scroller.scrollHeight; }
   }, [turns, props.active]);
@@ -258,7 +258,7 @@ function ChatConversation(props: ConversationProps) {
     catch(error){if(alive.current&&!active.signal.aborted)setError((error as Error).message);}
     finally{if(alive.current)setUploading(false);if(uploadController.current===active)uploadController.current=null;}
   }
-  useEffect(()=>{const dropped=(event:Event)=>{const value=(event as CustomEvent<{path:string;files:File[]}>).detail;if(props.active&&value.path===doc.path)void addFiles(value.files);};window.addEventListener('folio-chat-files',dropped);return()=>window.removeEventListener('folio-chat-files',dropped);},[props.active,doc.path,busy,uploading,attachments]);
+  useEffect(()=>{const dropped=(event:Event)=>{const value=(event as CustomEvent<{path:string;files:File[]}>).detail;if(props.active&&value.path===doc.path)void addFiles(value.files);};window.addEventListener('doraread-chat-files',dropped);return()=>window.removeEventListener('doraread-chat-files',dropped);},[props.active,doc.path,busy,uploading,attachments]);
   async function ask() {
     if (uploading || loading || !catalog?.available || !loaded) return;
     if (!question.trim() && !attachments.length) return;
@@ -413,7 +413,7 @@ function ChatConversation(props: ConversationProps) {
         <div className="chat-response"><div className="chat-response-label"><span><Sparkles size={13}/>DoraRead AI</span><div className="chat-response-meta"><CacheUsage usage={turn.usage}/><small title={modelLabel(turn.model)}>{modelLabel(turn.model)}</small></div></div>{!!mcpActivities[turn.id]?.length && <div className="chat-mcp-activity" aria-label="MCP 工具调用">{mcpActivities[turn.id].map(item => <div className={item.status === 'error' ? 'is-error' : ''} key={item.id}>{['running','connecting'].includes(item.status) ? <Loader2 size={11} className="spin"/> : <Check size={11}/>}<span>{item.server}{item.tool ? ' / '+item.tool : ''} · {item.text}</span></div>)}</div>}<ReasoningPanel text={turn.reasoning} streaming={turn.status === 'generating'}/>
           {edit ? <AgentEditTurn state={edit} active={props.pendingEdit?.turnId === turn.id} onApply={async () => { await props.onApplyEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'applied' } })); }} onDiscard={() => { props.onDiscardEdit(); setEditStates(current => ({ ...current, [turn.id]: { ...current[turn.id], status: 'discarded' } })); }}/> : <>
             <Answer text={turn.answer}/><span className="chat-turn-status" role="status">{turn.status === 'generating' ? <><Loader2 size={12} className="spin"/>{routingTurn === turn.id ? '正在准备上下文…' : '正在回答当前问题…'}</> : turn.status === 'done' ? '回答完成' : '回答未完成'}</span>
-            {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void folio.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
+            {turn.answer && turn.status !== 'generating' && <div className="chat-turn-actions"><button onClick={() => { void doraread.copy(turn.answer).then(() => setCopied(turn.id)).catch(error => setActionError((error as Error).message)); }}>{copied === turn.id ? <Check size={13}/> : <Copy size={13}/>}复制</button><button disabled={!!savingComment} onClick={() => { setSavingComment(turn.id); void props.onComment(turn).catch(error => setActionError((error as Error).message)).finally(() => { if (alive.current) setSavingComment(''); }); }}>{savingComment === turn.id ? <Loader2 size={13} className="spin"/> : <MessageSquarePlus size={13}/>}存为旁注</button><button disabled={turn.status !== 'done' || doc.readonly || generating || props.dirty} onClick={() => props.onSupplement(turn)}><Sparkles size={13}/>补充到文档</button></div>}
           </>}
         </div>
         <button type="button" className="chat-context-open" aria-label="查看此轮上下文" disabled={turn.status === 'generating'} onClick={() => setInspectingTurn(turn)}><Braces size={13}/>上下文与调用日志</button>
@@ -444,7 +444,7 @@ function ChatConversation(props: ConversationProps) {
   </section>;
 }
 
-const selectedSessionKey=(path:string)=>'folio-chat-selected-session:'+path;
+const selectedSessionKey=(path:string)=>'doraread-chat-selected-session:'+path;
 export default function AIChat(props:Props){
  const path=props.document.path;
  const [sessions,setSessions]=useState<Record<string,ChatSession>>({});
@@ -486,7 +486,7 @@ export default function AIChat(props:Props){
  useEffect(()=>{if(props.active&&!initialized.current){initialized.current=true;void initialize();}},[props.active]);
  useEffect(()=>{if(props.sessionRequest?.id)void selectById(props.sessionRequest.id);},[props.sessionRequest?.nonce]);
  useEffect(()=>{if(!selectedId||!props.reference||props.reference.nonce===consumed.current)return;consumed.current=props.reference.nonce;setReferences(old=>({...old,[selectedId]:props.reference!}));},[props.reference?.nonce,selectedId]);
- useEffect(()=>{const changed=(event:Event)=>updateSession((event as CustomEvent<ChatSession>).detail);window.addEventListener('folio-chat-session-changed',changed);return()=>window.removeEventListener('folio-chat-session-changed',changed);},[updateSession]);
+ useEffect(()=>{const changed=(event:Event)=>updateSession((event as CustomEvent<ChatSession>).detail);window.addEventListener('doraread-chat-session-changed',changed);return()=>window.removeEventListener('doraread-chat-session-changed',changed);},[updateSession]);
  const visibleIds=new Set([selectedId,...retained]);
  return <div className="chat-session-root">
   {error&&<div className="chat-session-error" role="alert">{error}<button onClick={()=>void initialize()}><RefreshCw size={13}/>重新读取</button></div>}

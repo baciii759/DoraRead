@@ -25,6 +25,9 @@ type ChatSession struct {
 }
 
 func defaultChatSessionID(documentID string) string {
+	// This prefix is persisted in existing databases. Keep it stable even
+	// though the product name is DoraRead so upgrades can still find the
+	// default conversation for each document.
 	return digest([]byte("folio-default-chat:" + documentID))[:32]
 }
 func chatSnippet(value string, limit int) string {

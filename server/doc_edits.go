@@ -568,7 +568,7 @@ func (s *Server) serveDocumentEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	trace := s.startAITrace("FolioDocumentEdit", input.Instruction, "")
+	trace := s.startAITrace(doraTraceEdit, input.Instruction, "")
 	s.serveDocumentEditWithTrace(w, r, input, trace, false, false)
 }
 

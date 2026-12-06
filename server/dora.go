@@ -28,9 +28,24 @@ const (
 	doraPromptEdit       doraPromptKind = "edit"
 	doraPromptSupplement doraPromptKind = "supplement"
 
-	defaultDoraPromptSlug  = "folio-reader-system"
-	defaultDoraCacheTTL    = 60 * time.Second
-	doraResourceHTTPClient = 8 * time.Second
+	// These identifiers are part of the DoraEval data contract. Keep them stable
+	// so traces, evaluators, dashboards and hosted prompts are not split by a
+	// product-name change.
+	doraServiceName          = "folio-reader"
+	doraTraceTag             = "folio-reader"
+	defaultDoraPromptSlug    = "folio-reader-system"
+	doraRoutePromptSlug      = "folio-agent-route"
+	doraEditPromptSlug       = "folio-document-edit"
+	doraSupplementPromptSlug = "folio-supplement"
+	doraTraceAgent           = "FolioReaderAgent"
+	doraTraceAsk             = "FolioReaderAsk"
+	doraTraceEdit            = "FolioDocumentEdit"
+	doraTraceSupplement      = "FolioDocumentSupplement"
+	doraAttributeTurnID      = "folio.turn_id"
+	doraAttributePath        = "folio.document_path"
+	doraAttributeVersion     = "folio.document_version"
+	defaultDoraCacheTTL      = 60 * time.Second
+	doraResourceHTTPClient   = 8 * time.Second
 )
 
 // DoraEvalService keeps immutable runtime configuration in one place. The
@@ -108,7 +123,7 @@ func configureDoraEval() (*DoraEvalService, error) {
 	client := doraeval.NewClient(doraeval.Options{
 		BaseURL:      strings.TrimRight(baseURL, "/"),
 		ProjectID:    projectID,
-		ServiceName:  "folio-reader",
+		ServiceName:  doraServiceName,
 		AgentVersion: doraAgentVersion(),
 		Transport:    doraeval.TransportOTLP,
 		Timeout:      doraResourceHTTPClient,
@@ -117,9 +132,9 @@ func configureDoraEval() (*DoraEvalService, error) {
 	})
 	prompts := map[doraPromptKind]string{
 		doraPromptReader:     envOrDefault("DORAEVAL_PROMPT_SLUG", defaultDoraPromptSlug),
-		doraPromptRoute:      envOrDefault("DORAEVAL_ROUTE_PROMPT_SLUG", "folio-agent-route"),
-		doraPromptEdit:       envOrDefault("DORAEVAL_EDIT_PROMPT_SLUG", "folio-document-edit"),
-		doraPromptSupplement: envOrDefault("DORAEVAL_SUPPLEMENT_PROMPT_SLUG", "folio-supplement"),
+		doraPromptRoute:      envOrDefault("DORAEVAL_ROUTE_PROMPT_SLUG", doraRoutePromptSlug),
+		doraPromptEdit:       envOrDefault("DORAEVAL_EDIT_PROMPT_SLUG", doraEditPromptSlug),
+		doraPromptSupplement: envOrDefault("DORAEVAL_SUPPLEMENT_PROMPT_SLUG", doraSupplementPromptSlug),
 	}
 	return &DoraEvalService{
 		client:      client,
@@ -235,10 +250,10 @@ func (d *DoraEvalService) CreatePrompt(ctx context.Context, slug, name, content 
 	body := Object{
 		"name":           name,
 		"slug":           slug,
-		"description":    "Folio Reader managed prompt",
+		"description":    "DoraRead managed prompt",
 		"tags":           []string{"folio-reader"},
 		"content":        content,
-		"commit_message": "Initial Folio Reader integration",
+		"commit_message": "Initial DoraRead integration",
 	}
 	return d.request(ctx, http.MethodPost, "/api/v1/prompts", nil, body, nil)
 }
@@ -326,7 +341,7 @@ func (d *DoraEvalService) AISkills(ctx context.Context, force bool) ([]AISkill, 
 }
 
 func (d *DoraEvalService) CreateSkill(ctx context.Context, input AISkill) (AISkill, error) {
-	return d.CreateSkillWithSlug(ctx, input, "folio-"+randomToken(6))
+	return d.CreateSkillWithSlug(ctx, input, "doraread-"+randomToken(6))
 }
 
 func (d *DoraEvalService) CreateSkillWithSlug(ctx context.Context, input AISkill, slug string) (AISkill, error) {
@@ -334,8 +349,8 @@ func (d *DoraEvalService) CreateSkillWithSlug(ctx context.Context, input AISkill
 		Name:        input.Name,
 		Slug:        slug,
 		Version:     "1.0.0",
-		Description: "Folio Reader AI Skill",
-		Category:    "folio",
+		Description: "DoraRead AI Skill",
+		Category:    "doraread",
 		SkillMD:     input.Instructions,
 		Enabled:     input.Enabled,
 	}
@@ -429,7 +444,7 @@ func (s *Server) startAITrace(name, input, sessionID string) *aiTrace {
 	trace := s.dora.client.StartTrace(name, doraTraceText(input))
 	trace.SessionID = limitTextBytes(sessionID, 200)
 	trace.UserID = limitTextBytes(s.account.Username, 200)
-	trace.Tags = []string{"folio-reader", "production"}
+	trace.Tags = []string{doraTraceTag, "production"}
 	return &aiTrace{service: s.dora, trace: trace}
 }
 

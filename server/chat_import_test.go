@@ -42,9 +42,9 @@ func TestSkillZIPImportsOnlyOneUTF8RuleFile(t *testing.T) {
 	data := archiveFixture(t, map[string]string{"SKILL.md": "A rule"})
 	for _, auth := range []bool{false, true} {
 		r := httptest.NewRequest("POST", "/api/ai/skills/import", bytes.NewReader(data))
-		r.Header.Set("X-Folio-Request", "1")
+		r.Header.Set("X-DoraRead-Request", "1")
 		if auth {
-			r.AddCookie(&http.Cookie{Name: "folio_session", Value: s.sessionCookie()})
+			r.AddCookie(&http.Cookie{Name: "doraread_session", Value: s.sessionCookie()})
 		}
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)

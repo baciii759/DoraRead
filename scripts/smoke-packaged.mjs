@@ -5,10 +5,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const temporary = await mkdtemp(path.join(os.tmpdir(), 'folio-packaged-'));
-const bundle = process.argv[2] ? path.resolve(process.argv[2]) : path.join(project, process.platform === 'win32' ? 'release/win-unpacked/墨读 Folio.exe' : 'release/mac-arm64/墨读 Folio.app');
-const executablePath = process.platform === 'win32' ? bundle : path.join(bundle, 'Contents/MacOS/墨读 Folio');
-const app = await electron.launch({ executablePath, args: [], env: { ...process.env, FOLIO_ALLOW_MULTIPLE: '1', FOLIO_DATA_DIR: path.join(temporary, 'data') } });
+const temporary = await mkdtemp(path.join(os.tmpdir(), 'doraread-packaged-'));
+const bundle = process.argv[2] ? path.resolve(process.argv[2]) : path.join(project, process.platform === 'win32' ? 'release/win-unpacked/DoraRead.exe' : 'release/mac-arm64/DoraRead.app');
+const executablePath = process.platform === 'win32' ? bundle : path.join(bundle, 'Contents/MacOS/DoraRead');
+const app = await electron.launch({ executablePath, args: [], env: { ...process.env, DORAREAD_ALLOW_MULTIPLE: '1', DORAREAD_DATA_DIR: path.join(temporary, 'data') } });
 let closed = false;
 try {
   const page = await app.firstWindow();
@@ -19,7 +19,7 @@ try {
   await expect(page.locator('.markdown-body h1')).toHaveText('Markdown 语法手册');
   await page.locator('.markdown-body img').scrollIntoViewIfNeeded();
   await expect.poll(() => page.locator('.markdown-body img').evaluate(img => img.complete && img.naturalWidth)).toBe(680);
-  await page.getByRole('tab', { name: '欢迎使用墨读.md' }).click();
+  await page.getByRole('tab', { name: '欢迎使用 DoraRead.md' }).click();
   await page.locator('.reader-scroller').evaluate(el => { el.scrollTop = 0; });
   const recentMetrics = () => page.locator('.recent-files').evaluate(el => ({ height: el.clientHeight, width: el.clientWidth, scrollHeight: el.scrollHeight, scrollWidth: el.scrollWidth, scrollTop: el.scrollTop }));
   const beforeMenu = await recentMetrics();
@@ -29,7 +29,7 @@ try {
   expect(await menuItem.evaluate(el => { const box = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)); })).toBe(true);
   expect(await recentMetrics()).toEqual(beforeMenu);
   await page.keyboard.press('Escape');
-  await page.screenshot({ path: path.join(project, 'docs/screenshots/folio-packaged.png'), animations: 'disabled' });
+  await page.screenshot({ path: path.join(project, 'docs/screenshots/doraread-packaged.png'), animations: 'disabled' });
   const documentPath = path.join(temporary, '文件打开验证.md');
   await writeFile(documentPath, '# 来自桌面 App 的文档\n\n这是一份真实的本地文件。');
   await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, documentPath);

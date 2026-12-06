@@ -4,16 +4,19 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
-const { Store, hash, supported, mergeAnnotations, contained, validateDocument } = require('./core.cjs');
+const { Store, hash, supported, mergeAnnotations, contained, validateDocument, migrateUserDataDirectory } = require('./core.cjs');
 
-if (process.env.FOLIO_DATA_DIR) app.setPath('userData', path.resolve(process.env.FOLIO_DATA_DIR));
-app.setName('墨读 Folio');
-protocol.registerSchemesAsPrivileged([{ scheme: 'folio-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+app.setName('DoraRead');
+const dataOverride = process.env.DORAREAD_DATA_DIR || process.env.FOLIO_DATA_DIR;
+const userData = dataOverride ? path.resolve(dataOverride) : path.join(app.getPath('appData'), 'DoraRead');
+if (!dataOverride) migrateUserDataDirectory(userData, path.join(app.getPath('appData'), '墨读 Folio'));
+app.setPath('userData', userData);
+protocol.registerSchemesAsPrivileged([{ scheme: 'doraread-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let win, store, closing = false, quitRequested = false;
 const opened = new Map();
 const assetRoots = new Map();
 const pendingFiles = [];
-const devURL = process.env.FOLIO_DEV_URL;
+const devURL = process.env.DORAREAD_DEV_URL || process.env.FOLIO_DEV_URL;
 let cloudOrigin = '';
 let cloudLinks = {};
 let cloudConfigWrite = Promise.resolve();
@@ -25,7 +28,7 @@ function persistCloudLinks() {
   });
   return cloudConfigWrite;
 }
-const guidePath = path.join(app.getAppPath(), 'examples', '欢迎使用墨读.md');
+const guidePath = path.join(app.getAppPath(), 'examples', '欢迎使用 DoraRead.md');
 const send = command => win?.webContents.send('command', command);
 const filters = [{ name: 'Markdown、PDF 与文本', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt', 'pdf'] }];
 
@@ -58,7 +61,7 @@ async function readDocument(input, touch = true) {
   });
   const title = content.match(/^#\s+(.+)$/m)?.[1]?.replace(/[*_`]/g, '') ?? path.basename(file, path.extname(file));
   if (touch) { store.touch(file, title); app.addRecentDocument(file); }
-  return { path: file, name: path.basename(file), content, version: record.hash, modifiedAt: stat.mtimeMs, assetBase: `folio-asset://document/${token}/`, kind: isPDF ? 'pdf' : undefined, sourceData: isPDF ? buffer.toString('base64') : undefined, state: store.document(file), readonly: record.readonly };
+  return { path: file, name: path.basename(file), content, version: record.hash, modifiedAt: stat.mtimeMs, assetBase: `doraread-asset://document/${token}/`, kind: isPDF ? 'pdf' : undefined, sourceData: isPDF ? buffer.toString('base64') : undefined, state: store.document(file), readonly: record.readonly };
 }
 async function readMany(paths) {
   const files = [], errors = [];
@@ -201,12 +204,12 @@ function registerIPC() {
   handle('reveal', file => { known(file); shell.showItemInFolder(file); });
   handle('import-annotations', async file => {
     known(file);
-    const result = await dialog.showOpenDialog(win, { title: '导入批注', properties: ['openFile'], filters: [{ name: 'Folio 批注', extensions: ['json'] }] });
+    const result = await dialog.showOpenDialog(win, { title: '导入批注', properties: ['openFile'], filters: [{ name: 'DoraRead 批注', extensions: ['json'] }] });
     if (result.canceled) return null;
     const stat = await fsp.stat(result.filePaths[0]);
     if (stat.size > 8 * 1024 * 1024) throw new Error('批注文件过大');
     const payload = JSON.parse(await fsp.readFile(result.filePaths[0], 'utf8'));
-    if (payload.format !== 'folio-annotations' || payload.version !== 1) throw new Error('这不是 DoraRead 批注文件');
+    if (!['doraread-annotations', 'folio-annotations'].includes(payload.format) || payload.version !== 1) throw new Error('这不是 DoraRead 批注文件');
     const currentHash = hash(await fsp.readFile(file));
     if (payload.documentHash !== currentHash) {
       const confirm = await dialog.showMessageBox(win, { type: 'question', message: '文档与导出批注时的内容不同', detail: '将根据引文尝试重新定位。请确认这是对应的文档。', buttons: ['取消', '仍然导入'], defaultId: 0, cancelId: 0 });
@@ -221,15 +224,15 @@ function registerIPC() {
     if (!['pdf', 'html', 'annotations', 'print'].includes(payload.format)) throw new Error('无效的导出类型');
     const name = cloudDocument ? path.basename(String(payload.name || '文档.md')).slice(0, 250) : payload.path;
     const title = path.basename(name, path.extname(name));
-    const ext = { pdf: 'pdf', html: 'html', annotations: 'folio.json' }[payload.format];
+    const ext = { pdf: 'pdf', html: 'html', annotations: 'doraread.json' }[payload.format];
     let output;
     if (ext) {
-      const result = await dialog.showSaveDialog(win, { title: '导出文档', defaultPath: title + '.' + ext, filters: [{ name: ext === 'folio.json' ? 'DoraRead 批注' : ext.toUpperCase(), extensions: [ext] }] });
+      const result = await dialog.showSaveDialog(win, { title: '导出文档', defaultPath: title + '.' + ext, filters: [{ name: ext === 'doraread.json' ? 'DoraRead 批注' : ext.toUpperCase(), extensions: [ext] }] });
       if (result.canceled) return null;
       output = result.filePath;
     }
     if (payload.format === 'annotations') {
-      await fsp.writeFile(output, JSON.stringify({ format: 'folio-annotations', version: 1, document: path.basename(name), documentHash: record.hash, exportedAt: new Date().toISOString(), state: cloudDocument ? validateDocument(payload.state) : store.document(payload.path) }, null, 2));
+      await fsp.writeFile(output, JSON.stringify({ format: 'doraread-annotations', version: 1, document: path.basename(name), documentHash: record.hash, exportedAt: new Date().toISOString(), state: cloudDocument ? validateDocument(payload.state) : store.document(payload.path) }, null, 2));
     } else if (!cloudDocument && /\.pdf$/i.test(payload.path) && payload.format === 'pdf') {
       if (path.resolve(output) !== path.resolve(payload.path)) await fsp.copyFile(payload.path, output);
     } else {
@@ -256,7 +259,7 @@ async function createWindow() {
     width: 1480, height: 950, minWidth: 920, minHeight: 620, show: false,
     title: 'DoraRead', backgroundColor: '#f7f8f6',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 22, y: 23 } } : process.platform === 'win32' ? { frame: false } : {}),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: cloudOrigin ? ['--folio-cloud'] : [] },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, additionalArguments: cloudOrigin ? ['--doraread-cloud'] : [] },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
@@ -271,7 +274,7 @@ async function createWindow() {
 }
 
 app.on('open-file', (event, file) => { event.preventDefault(); if (win?.webContents.isLoading() === false && store) readMany([file]).then(result => win.webContents.send('files-opened', result)); else pendingFiles.push(file); });
-if (!process.env.FOLIO_ALLOW_MULTIPLE && !app.requestSingleInstanceLock()) app.quit();
+if (!(process.env.DORAREAD_ALLOW_MULTIPLE || process.env.FOLIO_ALLOW_MULTIPLE) && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (_event, argv) => {
     win?.show(); win?.focus();
@@ -297,11 +300,11 @@ else {
       if (fs.existsSync(authPath)) {
         const auth = JSON.parse(await fsp.readFile(authPath, 'utf8'));
         const { session } = require('electron');
-        await session.defaultSession.cookies.set({ url: cloudOrigin, name: 'folio_session', value: auth.token, httpOnly: true, secure: endpoint.protocol === 'https:', sameSite: 'strict', path: '/', expirationDate: Date.now() / 1000 + 90 * 86400 });
+        await session.defaultSession.cookies.set({ url: cloudOrigin, name: 'doraread_session', value: auth.token, httpOnly: true, secure: endpoint.protocol === 'https:', sameSite: 'strict', path: '/', expirationDate: Date.now() / 1000 + 90 * 86400 });
         await session.defaultSession.cookies.flushStore(); await fsp.unlink(authPath);
       }
     }
-    protocol.handle('folio-asset', async request => {
+    protocol.handle('doraread-asset', async request => {
       try {
         const url = new URL(request.url);
         const [, token, ...segments] = url.pathname.split('/');

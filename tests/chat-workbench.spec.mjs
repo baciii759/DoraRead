@@ -17,14 +17,14 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
  const conversation=target=>target.locator('.chat-document-session:not([hidden]) .chat-conversation-instance:not([hidden]) .ai-chat');
  const openAI=async target=>{await expect(target.locator('.reader-container .markdown-body h1')).toBeVisible();await expect(async()=>{if(!await conversation(target).isVisible())await target.getByRole('button',{name:'AI 对话',exact:true}).click();await expect(conversation(target)).toBeVisible({timeout:1000});}).toPass({timeout:10000});};
  const history=()=>page.getByRole('dialog',{name:'会话历史',exact:true});
- async function api(target,route,method='GET',data){const response=await target.request.fetch(origin+route,{method,data,headers:{'X-Folio-Request':'1','X-Folio-Device':await target.evaluate(()=>localStorage.getItem('folio-device'))||'default'}});expect(response.ok()).toBe(true);return response.json();}
+ async function api(target,route,method='GET',data){const response=await target.request.fetch(origin+route,{method,data,headers:{'X-DoraRead-Request':'1','X-DoraRead-Device':await target.evaluate(()=>localStorage.getItem('doraread-device'))||'default'}});expect(response.ok()).toBe(true);return response.json();}
  async function ask(question,done=true){const c=conversation(page);await c.getByRole('textbox',{name:'AI 对话内容'}).fill(question);await c.getByRole('button',{name:'发送',exact:true}).click();if(done){await expect(c.locator('.chat-turn-status').last()).toHaveText('回答完成');}}
  async function showHistory(){await openAI(page);await conversation(page).getByRole('button',{name:'会话历史',exact:true}).click();await expect(history()).toBeVisible();}
  async function newSession(){await conversation(page).getByRole('button',{name:'新建会话',exact:true}).click();await expect(conversation(page).locator('.chat-turn')).toHaveCount(0);await expect(conversation(page).getByRole('textbox',{name:'AI 对话内容'})).toHaveValue('');}
  async function chooseHistory(title){await history().getByRole('textbox',{name:'搜索会话历史'}).fill(title);const item=history().locator('.history-item').filter({hasText:title});await expect(item).toHaveCount(1);await item.locator('.history-open').click();await expect(history()).toHaveCount(0);}
  async function readTurns(target,sessionId){return api(target,'/api/ai/conversations?'+new URLSearchParams({path:doc.path,sessionId}));}
  test.beforeAll(async()=>{
-  directory=await mkdtemp(path.join(tmpdir(),'folio-workbench-'));
+  directory=await mkdtemp(path.join(tmpdir(),'doraread-workbench-'));
   upstream=createServer(async(req,res)=>{
    if(req.url==='/api/models'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({default_model:'test-model',models:['test-model','other-model'],model_details:{'test-model':{context_window:128000},'other-model':{context_window:128000}}}));return;}
    const chunks=[];for await(const chunk of req)chunks.push(chunk);const bytes=Buffer.concat(chunks);let input;
@@ -38,14 +38,14 @@ for(const engine of ['Chrome desktop','WebKit mobile'])test.describe.serial(`Con
    if(input.format){const plan={action:'existing',targetId:'h2',title:'',markdown:'根据问答整理的补充。',summary:'补充已有问题。'};res.end('event: delta\ndata: '+JSON.stringify({text:JSON.stringify({changes:[plan]})})+'\n\nevent: done\ndata: {}\n\n');return;}
    res.end('event: delta\ndata: '+JSON.stringify({text:'答复：'+input.question+'。\n\n这是本会话中的独立说明。'})+'\n\nevent: done\ndata: {}\n\n');
   });await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
-  const initialized=spawnSync(path.join(project,'deploy/folio-server-local'),['-data',path.join(directory,'data'),'-init'],{input:JSON.stringify({username:'reader',password:'a-long-test-password-for-folio'}),encoding:'utf8'});expect(initialized.status).toBe(0);
-  service=spawn(path.join(project,'deploy/folio-server-local'),['-data',path.join(directory,'data'),'-origin',origin,'-listen','127.0.0.1:4396','-static',path.join(project,'dist'),'-examples',path.join(project,'examples')],{env:{...process.env,FOLIO_AI_BRIDGE:'http://127.0.0.1:'+upstream.address().port},stdio:'ignore'});
+  const initialized=spawnSync(path.join(project,'deploy/doraread-server-local'),['-data',path.join(directory,'data'),'-init'],{input:JSON.stringify({username:'reader',password:'a-long-test-password-for-doraread'}),encoding:'utf8'});expect(initialized.status).toBe(0);
+  service=spawn(path.join(project,'deploy/doraread-server-local'),['-data',path.join(directory,'data'),'-origin',origin,'-listen','127.0.0.1:4396','-static',path.join(project,'dist'),'-examples',path.join(project,'examples')],{env:{...process.env,DORAREAD_AI_BRIDGE:'http://127.0.0.1:'+upstream.address().port},stdio:'ignore'});
   await expect.poll(async()=>{try{return(await fetch(origin+'/api/health')).status;}catch{return 0;}}).toBe(200);
   const frozen=process.platform==='darwin'&&Number(release().split('.')[0])<=23;
   browser=engine.includes('Chrome')?await chromium.launch({channel:'chrome',headless:true}):frozen?await compatibleWebkit.launch({executablePath:webkit.executablePath(),headless:true}):await webkit.launch({headless:true});
   context=await browser.newContext(engine.includes('mobile')?{...devices['iPhone 13'],viewport:{width:390,height:844}}:{viewport:{width:1480,height:950}});
   page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));if(engine.includes('WebKit')&&frozen)Object.defineProperty(Object.getPrototypeOf(page.locator('body')),'_apiName',{value:'Locator'});
-  await page.goto(origin);await page.locator('input[name=username]').fill('reader');await page.locator('input[name=password]').fill('a-long-test-password-for-folio');await page.getByRole('button',{name:'进入阅读空间'}).click();await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
+  await page.goto(origin);await page.locator('input[name=username]').fill('reader');await page.locator('input[name=password]').fill('a-long-test-password-for-doraread');await page.getByRole('button',{name:'进入阅读空间'}).click();await expect(page.locator('.reader-container .markdown-body h1')).toBeVisible();
   doc=await api(page,'/api/documents/import','POST',{name:'会话验证.md',content:markdown});
   await api(page,'/api/ai/conversations','POST',{path:doc.path,turn:{id:'00000000-0000-0000-0000-000000000001',context:{path:doc.path,version:doc.version,title:doc.name,scope:'selection',anchor:{quote:reference,start:6,prefix:'',suffix:''}},question:'历史基础问题',answer:'原有历史答复。',model:'test-model',skillIds:[],status:'done',createdAt:Date.now()-5000}});
   await page.evaluate(path=>localStorage.setItem('folio-chat:'+path,JSON.stringify({question:'未发送的旧版草稿',scope:'document',model:'other-model',pending:[]})),doc.path);

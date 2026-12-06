@@ -37,7 +37,7 @@ export interface ReaderHandle {
 }
 declare global {
   interface Window {
-    folio: {
+    doraread: {
       cloud?: boolean;
       platform?: 'darwin' | 'win32' | 'linux' | string;
       collectAssets?(path: string): Promise<{ path: string; data: string }[]>;

@@ -1,17 +1,17 @@
 import type { LibraryDocument, Bootstrap, DocumentState, OpenResult, ReaderDocument, Recent, RemoteSnapshot } from '../types';
 
-type Native = Window['folio'];
+type Native = Window['doraread'];
 const copy = <T,>(value: T): T => structuredClone(value);
 const id = (path: string) => encodeURIComponent(path.replace(/^cloud:/, ''));
 const fileTypes = '.pdf,.md,.markdown,.mdown,.mkd,.txt,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.bmp,.ico';
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
-let device = localStorage.getItem('folio-device');
-if (!device) { device = crypto.randomUUID(); localStorage.setItem('folio-device', device); }
+let device = localStorage.getItem('doraread-device');
+if (!device) { device = crypto.randomUUID(); localStorage.setItem('doraread-device', device); }
 export async function request<T = unknown>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { method, credentials: 'same-origin', signal, headers: { 'X-Folio-Request': '1', 'X-Folio-Device': device!, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch(url, { method, credentials: 'same-origin', signal, headers: { 'X-DoraRead-Request': '1', 'X-DoraRead-Device': device!, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const value = await response.json().catch(() => ({}));
-  if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('folio-login-required')); throw new ApiError(response.status, value.error || ([502, 503, 504].includes(response.status) ? '服务正在重启或暂时不可用，请稍后重试' : '服务暂时无法连接')); }
+  if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('doraread-login-required')); throw new ApiError(response.status, value.error || ([502, 503, 504].includes(response.status) ? '服务正在重启或暂时不可用，请稍后重试' : '服务暂时无法连接')); }
   return value as T;
 }
 export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
@@ -67,9 +67,9 @@ export function createCloudBridge(native?: Native): Native {
   }
   type Unsent = { base: DocumentState; next: DocumentState; status: number };
   let restored: [string, Unsent][] = [];
-  try { restored = JSON.parse(localStorage.getItem('folio-unsent-comments') || '[]'); } catch { /* Invalid local cache does not replace server data. */ }
+  try { restored = JSON.parse(localStorage.getItem('doraread-unsent-comments') || '[]'); } catch { /* Invalid local cache does not replace server data. */ }
   const unsent = new Map<string, Unsent>(Array.isArray(restored) ? restored.filter(entry => Array.isArray(entry) && typeof entry[0] === 'string' && entry[1]?.base && entry[1]?.next) : []);
-  const persistUnsent = () => localStorage.setItem('folio-unsent-comments', JSON.stringify([...unsent]));
+  const persistUnsent = () => localStorage.setItem('doraread-unsent-comments', JSON.stringify([...unsent]));
   const listeners = new Set<(value: RemoteSnapshot) => void>();
   let sequence = -1, pending = 0, epoch = 0, timer: ReturnType<typeof setInterval> | undefined;
   const remember = (doc: ReaderDocument) => {
@@ -88,7 +88,7 @@ export function createCloudBridge(native?: Native): Native {
     const retries = [...unsent].filter(([, value]) => value.status !== 409 && value.status !== 400);
     if (retries.length) {
       for (const [path, value] of retries) {
-        try { await bridge.saveDocument(path, value.next); if (!unsent.size) window.dispatchEvent(new Event('folio-sync-restored')); }
+        try { await bridge.saveDocument(path, value.next); if (!unsent.size) window.dispatchEvent(new Event('doraread-sync-restored')); }
         catch { return; }
       }
     }
@@ -231,7 +231,7 @@ export function createCloudBridge(native?: Native): Native {
       }
       if (native) return native.exportFile({ ...payload, name: doc.name, state: doc.state, documentHash: doc.version });
       if (payload.format === 'annotations') {
-        download(JSON.stringify({ format: 'folio-annotations', version: 1, document: doc.name, documentHash: doc.version, exportedAt: new Date().toISOString(), state: doc.state }, null, 2), doc.name + '.folio.json', 'application/json');
+        download(JSON.stringify({ format: 'doraread-annotations', version: 1, document: doc.name, documentHash: doc.version, exportedAt: new Date().toISOString(), state: doc.state }, null, 2), doc.name + '.doraread.json', 'application/json');
       } else {
         const markup = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:;"><style>${payload.css || ''}</style><body><article class="markdown-body">${payload.html || ''}</article></body></html>`;
         if (payload.format === 'html') download(markup, doc.name.replace(/\.[^.]+$/, '') + '.html', 'text/html');
@@ -248,7 +248,7 @@ export function createCloudBridge(native?: Native): Native {
       const [file] = await chooseFiles('.json'); if (!file) return null;
       if (file.size > 8 * 1024 * 1024) throw new Error('批注文件过大');
       const value = JSON.parse(await file.text());
-      if (value.format !== 'folio-annotations' || value.version !== 1 || !value.state) throw new Error('这不是 DoraRead 批注文件');
+      if (!['doraread-annotations', 'folio-annotations'].includes(value.format) || value.version !== 1 || !value.state) throw new Error('这不是 DoraRead 批注文件');
       const doc = await bridge.refresh(path);
       if (value.documentHash !== doc.version && !confirm('文档内容与导出时不同，是否继续导入并尝试定位引文？')) return null;
       const merge = <T extends { id: string }>(base: T[], next: T[]) => [...base.filter(a => !next.some(b => a.id === b.id)), ...next];
@@ -277,13 +277,13 @@ export function createCloudBridge(native?: Native): Native {
         const uploaded: OpenResult = { files: [], errors: result.errors, recents: [] };
         for (const file of result.files) uploaded.files.push(await upload(file, native.collectAssets ? await native.collectAssets(file.path) : []));
         uploaded.recents = await recents(); callback(uploaded);
-      })().catch(error => window.dispatchEvent(new CustomEvent('folio-error', { detail: (error as Error).message }))); }) : () => {};
+      })().catch(error => window.dispatchEvent(new CustomEvent('doraread-error', { detail: (error as Error).message }))); }) : () => {};
     },
     onFileChanged(callback) {
       fileListeners.add(callback);
       const unsubscribe = native?.onFileChanged(value => {
         if (value.missing) return;
-        void localChanged(value.path).catch(error => window.dispatchEvent(new CustomEvent('folio-error', { detail: (error as Error).message })));
+        void localChanged(value.path).catch(error => window.dispatchEvent(new CustomEvent('doraread-error', { detail: (error as Error).message })));
       });
       void linksReady.then(async () => { for (const link of Object.values(links)) await localChanged(link.path); }).catch(() => {});
       return () => { fileListeners.delete(callback); unsubscribe?.(); };

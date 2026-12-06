@@ -58,9 +58,9 @@ export default function SkillsPanel({ onChange }: { onChange?: () => void }) {
     try {
       let instructions: string, notice = '';
       if (zipped) {
-        const response = await fetch('/api/ai/skills/import', { method: 'POST', credentials: 'same-origin', headers: { 'X-Folio-Request': '1', 'Content-Type': 'application/zip' }, body: file });
+        const response = await fetch('/api/ai/skills/import', { method: 'POST', credentials: 'same-origin', headers: { 'X-DoraRead-Request': '1', 'Content-Type': 'application/zip' }, body: file });
         const value = await response.json();
-        if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('folio-login-required')); throw new Error(value.error || 'ZIP 文件读取失败'); }
+        if (!response.ok) { if (response.status === 401) window.dispatchEvent(new Event('doraread-login-required')); throw new Error(value.error || 'ZIP 文件读取失败'); }
         instructions = value.content;
         notice = `已读取 ${value.filename}，确认规则后点击「保存 Skill」。${value.ignoredFiles ? `其余 ${value.ignoredFiles} 个附件未导入。` : ''}`;
       } else instructions = await file.text();

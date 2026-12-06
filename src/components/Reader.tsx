@@ -1,4 +1,4 @@
-import { folio, isCloud, modifierKey } from '../platform';
+import { doraread, isCloud, modifierKey } from '../platform';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Copy, Highlighter, MessageSquare, MessageSquarePlus, Sparkles } from 'lucide-react';
 import DOMPurify from 'dompurify';
@@ -88,7 +88,7 @@ const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref)
       // Embed local images so exported files work after moving to another folder.
       for (const img of copy.querySelectorAll<HTMLImageElement>('img')) {
         img.removeAttribute('loading');
-        if (img.src.startsWith('folio-asset:') || isCloud && new URL(img.src).pathname.startsWith('/api/assets/')) {
+        if (img.src.startsWith('doraread-asset:') || isCloud && new URL(img.src).pathname.startsWith('/api/assets/')) {
           try {
             const response = await fetch(img.src);
             if (!response.ok) throw new Error('image');
@@ -192,7 +192,7 @@ const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref)
     const root = rootRef.current, paper = paperRef.current;
     if (!root || !paper) return;
     if (propsRef.current.preview) {
-      if ('highlights' in CSS) ['folio-comments', 'folio-active', 'folio-resolved', 'folio-bookmarks', 'folio-highlights'].forEach(name => CSS.highlights.delete(name));
+      if ('highlights' in CSS) ['doraread-comments', 'doraread-active', 'doraread-resolved', 'doraread-bookmarks', 'doraread-highlights'].forEach(name => CSS.highlights.delete(name));
       propsRef.current.onMissing([]);
       propsRef.current.onSelection(null);
       setMarkers(previous => previous.length ? [] : previous);
@@ -217,11 +217,11 @@ const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref)
     }
     const pending = props.draft && locateAnchor(text, props.draft), pendingRange = pending && rangeForOffsets(root, pending.start, pending.end);
     if ('highlights' in CSS) {
-      CSS.highlights.set('folio-comments', new Highlight(...normal));
-      CSS.highlights.set('folio-active', new Highlight(...active, ...(pendingRange ? [pendingRange] : [])));
-      CSS.highlights.set('folio-resolved', new Highlight(...resolved));
-      CSS.highlights.set('folio-bookmarks', new Highlight(...bookmarks));
-      CSS.highlights.set('folio-highlights', new Highlight(...highlights));
+      CSS.highlights.set('doraread-comments', new Highlight(...normal));
+      CSS.highlights.set('doraread-active', new Highlight(...active, ...(pendingRange ? [pendingRange] : [])));
+      CSS.highlights.set('doraread-resolved', new Highlight(...resolved));
+      CSS.highlights.set('doraread-bookmarks', new Highlight(...bookmarks));
+      CSS.highlights.set('doraread-highlights', new Highlight(...highlights));
     }
     setMarkers(previous => JSON.stringify(previous) === JSON.stringify(nextMarkers) ? previous : nextMarkers);
     propsRef.current.onMissing(missing);
@@ -234,12 +234,12 @@ const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref)
     matchesRef.current = matches;
     propsRef.current.onSearchCount(matches.length);
     const ranges = matches.map(x => rangeForOffsets(root, x.start, x.end)).filter((x): x is Range => !!x);
-    if ('highlights' in CSS) CSS.highlights.set('folio-search', new Highlight(...ranges));
+    if ('highlights' in CSS) CSS.highlights.set('doraread-search', new Highlight(...ranges));
   }, [props.query, props.caseSensitive, rendered, revision]);
   useEffect(() => {
     const root = rootRef.current, match = matchesRef.current[props.matchIndex];
     const range = root && match && rangeForOffsets(root, match.start, match.end);
-    if ('highlights' in CSS) CSS.highlights.set('folio-search-active', new Highlight(...(range ? [range] : [])));
+    if ('highlights' in CSS) CSS.highlights.set('doraread-search-active', new Highlight(...(range ? [range] : [])));
     if (range) scrollRange(range, false);
   }, [props.matchIndex, props.query, props.caseSensitive, revision, scrollRange]);
   useEffect(() => {
@@ -258,7 +258,7 @@ const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref)
     if (propsRef.current.preview) return;
     const target = event.target as HTMLElement;
     const copy = target.closest('[data-copy-code]');
-    if (copy) { const code = copy.closest('.code-block')?.querySelector('code')?.textContent; if (code) void folio.copy(code).then(() => props.onToast('代码已复制')); return; }
+    if (copy) { const code = copy.closest('.code-block')?.querySelector('code')?.textContent; if (code) void doraread.copy(code).then(() => props.onToast('代码已复制')); return; }
     const link = target.closest('a');
     if (link) {
       event.preventDefault();
@@ -302,7 +302,7 @@ const Reader = forwardRef<ReaderHandle, ReaderProps>(function Reader(props, ref)
       <div className="document-end"><span/><span>读到这里，也是一种抵达。</span><span/></div>
       {markers.map((marker, index) => <button key={marker.id} className={`annotation-marker ${marker.id === props.activeThread ? 'active' : ''} ${marker.resolved ? 'resolved' : ''}`} style={{ top: marker.top, transform: `translateX(${markers.slice(0, index).filter(x => Math.abs(x.top - marker.top) < 25).length * 21}px)` }} aria-label="查看这段文字的评论" onClick={() => { const thread = props.document.state.comments.find(t => t.id === marker.id); if (thread) props.onThread(thread); }}><MessageSquare size={13}/></button>)}
     </div>
-    {props.selection && <div className="selection-toolbar" style={{ left: Math.min(window.innerWidth - 170, Math.max(120, props.selection.x)), top: Math.max(70, props.selection.y - 48) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><button onClick={() => props.onComment(props.selection!.anchor)} title={`添加旁注 ${modifierKey}⇧M`}><MessageSquarePlus size={15}/><span>评论</span></button><button onClick={() => props.onHighlight(props.selection!.anchor)} title="高亮选中内容" aria-label="高亮选中内容"><Highlighter size={15}/><span>高亮</span></button><span className="selection-divider"/>{isCloud && props.onAsk && <button onClick={() => props.onAsk?.(props.selection!.anchor)} title="对选中文字提问" aria-label="AI 提问"><Sparkles size={15}/><span>提问</span></button>}<button onClick={() => props.onBookmark(props.selection!.anchor)} title="添加书签"><BookmarkPlus size={15}/></button><button onClick={() => void folio.copy(props.selection!.anchor.quote).then(() => props.onToast('选中文字已复制'))} title="复制选中文字"><Copy size={14}/></button></div>}
+    {props.selection && <div className="selection-toolbar" style={{ left: Math.min(window.innerWidth - 170, Math.max(120, props.selection.x)), top: Math.max(70, props.selection.y - 48) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><button onClick={() => props.onComment(props.selection!.anchor)} title={`添加旁注 ${modifierKey}⇧M`}><MessageSquarePlus size={15}/><span>评论</span></button><button onClick={() => props.onHighlight(props.selection!.anchor)} title="高亮选中内容" aria-label="高亮选中内容"><Highlighter size={15}/><span>高亮</span></button><span className="selection-divider"/>{isCloud && props.onAsk && <button onClick={() => props.onAsk?.(props.selection!.anchor)} title="对选中文字提问" aria-label="AI 提问"><Sparkles size={15}/><span>提问</span></button>}<button onClick={() => props.onBookmark(props.selection!.anchor)} title="添加书签"><BookmarkPlus size={15}/></button><button onClick={() => void doraread.copy(props.selection!.anchor.quote).then(() => props.onToast('选中文字已复制'))} title="复制选中文字"><Copy size={14}/></button></div>}
     {highlightMenu && <div className="selection-toolbar highlight-toolbar" role="toolbar" aria-label="高亮操作" style={{ left: Math.min(window.innerWidth - 150, Math.max(110, highlightMenu.x)), top: Math.max(70, highlightMenu.y - 44) }} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}><span>已高亮</span><button onClick={() => { props.onDeleteHighlight(highlightMenu.id); setHighlightMenu(null); }} title="取消这处高亮"><Highlighter size={14}/><span>取消高亮</span></button></div>}
   </div>;
 });

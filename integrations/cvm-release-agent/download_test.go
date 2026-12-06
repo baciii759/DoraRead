@@ -17,7 +17,7 @@ func artifactZip(t *testing.T, names []string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if name == "folio-release.tar.gz" {
+		if name == "doraread-release.tar.gz" {
 			_, _ = file.Write([]byte("archive bytes"))
 		} else {
 			_, _ = file.Write([]byte(`{}`))
@@ -46,11 +46,11 @@ func TestArtifactDownloadHosts(t *testing.T) {
 }
 func TestArtifactZipAllowsOnlyTheWorkflowPackage(t *testing.T) {
 	var output bytes.Buffer
-	size, err := unpackDownload(artifactZip(t, []string{"artifact.json", "folio-release.tar.gz"}), &output)
+	size, err := unpackDownload(artifactZip(t, []string{"artifact.json", "doraread-release.tar.gz"}), &output)
 	if err != nil || size != 13 || output.String() != "archive bytes" {
 		t.Fatal(size, err)
 	}
-	for _, names := range [][]string{{"../escape", "folio-release.tar.gz"}, {"private/key", "folio-release.tar.gz"}, {"folio-release.tar.gz", "folio-release.tar.gz"}, {"artifact.json"}} {
+	for _, names := range [][]string{{"../escape", "doraread-release.tar.gz"}, {"private/key", "doraread-release.tar.gz"}, {"doraread-release.tar.gz", "doraread-release.tar.gz"}, {"artifact.json"}} {
 		if _, err := unpackDownload(artifactZip(t, names), &bytes.Buffer{}); err == nil {
 			t.Fatal("unexpected ZIP content accepted")
 		}

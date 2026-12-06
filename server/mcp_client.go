@@ -224,7 +224,7 @@ func (s *Server) serveMCPConnections(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		trace := s.startAITrace("DoraReadMCPConnectionTest", config.Name, "")
 		if trace != nil && trace.trace != nil {
-			w.Header().Set("X-Folio-Trace-ID", trace.trace.ID)
+			w.Header().Set("X-DoraRead-Trace-ID", trace.trace.ID)
 		}
 		session, tools, err := s.connectMCP(ctx, config, trace)
 		trace.finish(fmt.Sprintf("%d tools", len(tools)), err)

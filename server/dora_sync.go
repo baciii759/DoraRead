@@ -28,10 +28,10 @@ func (s *Server) syncDoraAssets(ctx context.Context) (doraSyncResult, error) {
 		existingPrompts[prompt.Slug] = true
 	}
 	names := map[doraPromptKind]string{
-		doraPromptReader:     "Folio Reader System",
-		doraPromptRoute:      "Folio Agent Route",
-		doraPromptEdit:       "Folio Document Edit",
-		doraPromptSupplement: "Folio Document Supplement",
+		doraPromptReader:     "DoraRead System",
+		doraPromptRoute:      "DoraRead Agent Route",
+		doraPromptEdit:       "DoraRead Document Edit",
+		doraPromptSupplement: "DoraRead Document Supplement",
 	}
 	for _, kind := range []doraPromptKind{doraPromptReader, doraPromptRoute, doraPromptEdit, doraPromptSupplement} {
 		slug := s.dora.promptSlugs[kind]
@@ -61,7 +61,7 @@ func (s *Server) syncDoraAssets(ctx context.Context) (doraSyncResult, error) {
 		if name == "" || remoteNames[name] {
 			continue
 		}
-		slug := "folio-skill-" + strings.ToLower(skill.ID)
+		slug := "doraread-skill-" + strings.ToLower(skill.ID)
 		if len(slug) > 64 {
 			slug = slug[:64]
 		}

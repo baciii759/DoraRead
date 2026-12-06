@@ -112,6 +112,14 @@ type ChatPageForTest struct {
 	Sequence int64       `json:"sequence"`
 }
 
+func TestDefaultChatSessionIDRemainsStable(t *testing.T) {
+	const documentID = "00112233445566778899aabbccddeeff"
+	const id = "e84638259edf4b303e00170e825f5c6e"
+	if got := defaultChatSessionID(documentID); got != id {
+		t.Fatalf("default session identity changed: %s", got)
+	}
+}
+
 func TestLegacySessionMigrationKeepsRawTurnsAndRetryIdentity(t *testing.T) {
 	s := testServer(t)
 	turn := chatFixture(t, s)
@@ -163,10 +171,10 @@ func uploadForTest(t *testing.T, s *Server, path, session, name string, data []b
 	_, _ = part.Write(data)
 	_ = writer.Close()
 	r := httptest.NewRequest("POST", "/api/ai/attachments", &body)
-	r.Header.Set("X-Folio-Request", "1")
+	r.Header.Set("X-DoraRead-Request", "1")
 	r.Header.Set("Content-Type", writer.FormDataContentType())
 	if auth {
-		r.AddCookie(&http.Cookie{Name: "folio_session", Value: s.sessionCookie()})
+		r.AddCookie(&http.Cookie{Name: "doraread_session", Value: s.sessionCookie()})
 	}
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)

@@ -1,13 +1,13 @@
 [Unit]
-Description=Folio OpenAI API service
+Description=DoraRead OpenAI API service
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=folio
-Group=folio
-ExecStart=/opt/folio/bin/folio-openai -config /var/lib/folio/openai-service.json
+User=doraread
+Group=doraread
+ExecStart=/opt/doraread/bin/doraread-openai -config /var/lib/doraread/openai-service.json
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=430

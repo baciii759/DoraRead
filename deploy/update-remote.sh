@@ -1,32 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
-release_version="${FOLIO_RELEASE_VERSION:-manual}"
+release_version="${DORAREAD_RELEASE_VERSION:-manual}"
 [[ "$release_version" =~ ^[A-Za-z0-9.+-]+$ ]]
-release="/opt/folio/releases/$release_version-$(date -u +%Y%m%d-%H%M%S)"
-previous="$(readlink -f /opt/folio/current)"
-install -d -m 0700 /var/backups/folio
+release="/opt/doraread/releases/$release_version-$(date -u +%Y%m%d-%H%M%S)"
+previous="$(readlink -f /opt/doraread/current)"
+install -d -m 0700 /var/backups/doraread
 install -d -m 0755 "$release"
-install -m 0755 /tmp/folio-server "$release/folio-server"
-tar -xzf /tmp/folio-web.tar.gz -C "$release"
+install -m 0755 /tmp/doraread-server "$release/doraread-server"
+tar -xzf /tmp/doraread-web.tar.gz -C "$release"
 test -s "$release/dist/index.html"
 if [ -d "$previous/bin" ] && [ ! -d "$release/bin" ]; then
     cp -a "$previous/bin" "$release/bin"
 fi
-if [ -f "$release/deploy/ai.json" ] && [ ! -f /var/lib/folio/ai.json ]; then
-    install -m 0600 -o folio -g folio "$release/deploy/ai.json" /var/lib/folio/ai.json
+if [ -f "$release/deploy/ai.json" ] && [ ! -f /var/lib/doraread/ai.json ]; then
+    install -m 0600 -o doraread -g doraread "$release/deploy/ai.json" /var/lib/doraread/ai.json
 fi
 rollback() {
-    ln -sfn "$previous" /opt/folio/current
-    systemctl restart folio
+    ln -sfn "$previous" /opt/doraread/current
+    systemctl restart doraread
 }
 trap rollback ERR
-systemctl stop folio
-tar -czf "/var/backups/folio/before-$release_version-$(date -u +%Y%m%d-%H%M%S).tar.gz" -C /var/lib folio
-ln -sfn "$release" /opt/folio/current
-systemctl start folio
+systemctl stop doraread
+tar -czf "/var/backups/doraread/before-$release_version-$(date -u +%Y%m%d-%H%M%S).tar.gz" -C /var/lib doraread
+ln -sfn "$release" /opt/doraread/current
+systemctl start doraread
 for attempt in {1..10}; do
     if curl -fsS http://127.0.0.1:4387/api/health; then
-        systemctl is-active folio folio-caddy
+        systemctl is-active doraread doraread-caddy
         trap - ERR
         exit 0
     fi

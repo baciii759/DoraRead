@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const serverBinary = path.join(project, `deploy/folio-server-local${process.platform === 'win32' ? '.exe' : ''}`);
+const serverBinary = path.join(project, `deploy/doraread-server-local${process.platform === 'win32' ? '.exe' : ''}`);
 
 test.describe.serial('Create a Markdown document from the library', () => {
   const origin = 'http://127.0.0.1:4407';
@@ -70,7 +70,7 @@ test.describe.serial('Windows desktop client', () => {
 
   test.beforeAll(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'doraread-windows-'));
-    app = await electron.launch({ args: [project], env: { ...process.env, FOLIO_ALLOW_MULTIPLE: '1', FOLIO_DATA_DIR: path.join(directory, 'data') } });
+    app = await electron.launch({ args: [project], env: { ...process.env, DORAREAD_ALLOW_MULTIPLE: '1', DORAREAD_DATA_DIR: path.join(directory, 'data') } });
     page = await app.firstWindow();
     page.on('pageerror', error => errors.push(error.message));
     await expect(page.locator('.loading-screen')).toHaveCount(0);

@@ -4,18 +4,18 @@ Markdown 与 PDF 阅读、批注和 AI 对话工具，提供 macOS、Windows App
 
 ## 开始阅读
 
-- Web：访问部署时配置的 `FOLIO_ORIGIN`。
-- Mac App：`release/mac-arm64/墨读 Folio.app`，适用于 Apple 芯片 Mac。
+- Web：访问部署时配置的 `DORAREAD_ORIGIN`。
+- Mac App：`release/mac-arm64/DoraRead.app`，适用于 Apple 芯片 Mac。
 - Windows App：运行 `release/DoraRead-Windows-Setup-2.5.0.exe` 安装，支持 Windows 10/11 x64。
 - 当前部署的登录信息位于本机 `private/登录信息.txt`。凭据不会打进安装包或 Web 静态文件。
 
-![Markdown 阅读与选区批注演示](docs/screenshots/folio-light.png)
+![Markdown 阅读与选区批注演示](docs/screenshots/doraread-light.png)
 
 App 从不入库的本机配置读取 HTTPS 服务地址。迁移后的本机已保存登录会话；在其他 Mac 或浏览器首次使用时，需要登录。
 
 ## MCP 接口
 
-DoraRead 通过 Model Context Protocol 暴露资料库，供 Claude、Codex 等 MCP 客户端拉取文档。端点位于 `FOLIO_ORIGIN` 下的 `/mcp`（Streamable HTTP，JSON-RPC）。
+DoraRead 通过 Model Context Protocol 暴露资料库，供 Claude、Codex 等 MCP 客户端拉取文档。端点位于 `DORAREAD_ORIGIN` 下的 `/mcp`（Streamable HTTP，JSON-RPC）。
 
 - 工具：`list_documents` 列出全部文档，`get_document` 按 id 拉取 Markdown 或 PDF 解析正文，`search_documents` 在名称、标题与正文中搜索。
 - 会话：`list_ai_conversations` 查找会话，`get_ai_conversation` 获取指定会话的全部原始问答、思考、引用和附件资源，不受界面 100 轮分页及模型摘要影响；`get_ai_turn_context` 通过 DoraEval SDK 查询一轮实际请求及错误链路。附件原件可通过 `resources/read` 读取。
@@ -61,7 +61,7 @@ DoraRead 通过 Model Context Protocol 暴露资料库，供 Claude、Codex 等 
 
 ### 多模态与旁注引用
 
-点击「添加附件」、向输入框粘贴图片，或将文件拖入 AI 侧栏，可上传 PNG、JPEG、WebP、PDF、ZIP，以及 MP3、WAV、M4A、OGG、FLAC、WebM 音频。每轮最多 8 个附件，不限制合计大小；单文件默认上限为 512 MiB，可用 `FOLIO_MAX_ATTACHMENT_BYTES` 调整。图片和 PDF 交给模型读取；音频先转写为文字再参与问答。ZIP 在服务端按白名单解析，拒绝上级路径，只提取文本文件（解压后 256 MiB、2000 个文件、192 KiB 提取文本上限），二进制和依赖目录仅列名；压缩包原件仍可下载。消息中的网页链接由服务端抓取正文后注入上下文，GitHub / Gitee 仓库优先读取 README；仅支持 http/https，内网与回环地址会被拒绝，单页上限 48 KB。附件只在上传后的当轮请求中发送，文档修改也会读取当轮附件内容。后续追问保留历史文字问答和附件名称说明，不自动重发附件，也不计入后续请求的媒体预算；需要再次分析时，请重新添加附件。
+点击「添加附件」、向输入框粘贴图片，或将文件拖入 AI 侧栏，可上传 PNG、JPEG、WebP、PDF、ZIP，以及 MP3、WAV、M4A、OGG、FLAC、WebM 音频。每轮最多 8 个附件，不限制合计大小；单文件默认上限为 512 MiB，可用 `DORAREAD_MAX_ATTACHMENT_BYTES` 调整。图片和 PDF 交给模型读取；音频先转写为文字再参与问答。ZIP 在服务端按白名单解析，拒绝上级路径，只提取文本文件（解压后 256 MiB、2000 个文件、192 KiB 提取文本上限），二进制和依赖目录仅列名；压缩包原件仍可下载。消息中的网页链接由服务端抓取正文后注入上下文，GitHub / Gitee 仓库优先读取 README；仅支持 http/https，内网与回环地址会被拒绝，单页上限 48 KB。附件只在上传后的当轮请求中发送，文档修改也会读取当轮附件内容。后续追问保留历史文字问答和附件名称说明，不自动重发附件，也不计入后续请求的媒体预算；需要再次分析时，请重新添加附件。
 
 附件存入 CVM 数据库，并随问答保存到对应会话；历史问答中的附件可下载。切换到其他会话时不会自动携带原附件。上传后移除附件表示将它移出当前输入，不会删除历史记录引用的文件。数据库备份包含会话元信息和附件原文件。
 
@@ -117,7 +117,7 @@ App 和 Web 打开文件后从 CVM 拉取正文及批注。源文需要点击「
 - 支持 PNG、JPEG、GIF、WebP、AVIF、SVG、BMP 和 ICO；禁止上级目录及越界符号链接。
 - 云端保留导入时上传的图片。后续新增或替换本地图片不会单独自动上传。
 - 任务列表在阅读视图中只读，可在源文中修改。
-- PDF 和 HTML 导出包含正文；评论与书签使用独立的 `.folio.json` 文件导出。公式导出使用 MathML，效果可能与阅读界面的 KaTeX 不同。
+- PDF 和 HTML 导出包含正文；评论与书签使用独立的 `.doraread.json` 文件导出，导入仍兼容旧的 `.folio.json`。公式导出使用 MathML，效果可能与阅读界面的 KaTeX 不同。
 - 当前为单账号个人资料库，没有多人权限管理或逐字符协同编辑。
 
 ## 本地开发与验证
@@ -129,7 +129,7 @@ npm ci
 npm run dev
 ```
 
-开发模式默认使用本地资料库。通过 `FOLIO_DATA_DIR` 指定独立资料目录，可以避免与日常使用的数据混用。
+开发模式默认使用本地资料库。通过 `DORAREAD_DATA_DIR` 指定独立资料目录，可以避免与日常使用的数据混用。
 
 编译服务端测试程序并运行检查：
 
@@ -138,7 +138,7 @@ npm test
 npm run build
 cd server
 go test ./...
-go build -buildvcs=false -o ../deploy/folio-server-local .
+go build -buildvcs=false -o ../deploy/doraread-server-local .
 cd ..
 npm run test:e2e
 ```
@@ -163,7 +163,7 @@ npm run package:win
 
 当前使用本地 ad-hoc 签名，未配置 Apple Developer ID 签名和公证。打包前可将 `electron/cloud-default.example.json` 复制为 `electron/cloud-default.json` 并配置服务地址；后者已被 Git 忽略。本地 App 资料目录中的 `cloud.json` 可以覆盖打包配置。没有服务地址时使用本地模式。配置仅允许 HTTPS，回环地址可用 HTTP 进行开发。
 
-线上验证与迁移脚本从 `FOLIO_CLOUD_URL` 环境变量或本机 App 的 `cloud.json` 读取地址。仓库只提供示例地址，不包含实际部署地址。
+线上验证与迁移脚本从 `DORAREAD_CLOUD_URL` 环境变量或本机 App 的 `cloud.json` 读取地址。仓库只提供示例地址，不包含实际部署地址。
 
 ## CVM 部署与运维
 
@@ -171,35 +171,35 @@ npm run package:win
 
 | 位置 | 用途 |
 | --- | --- |
-| `/opt/folio/current` | 当前发布目录的符号链接 |
-| `/opt/folio/releases/` | 各次发布的二进制和静态文件 |
-| `/var/lib/folio/folio.db` | 正文、历史版本、评论、书签、图片和阅读状态 |
-| `/var/lib/folio/account.json` | 账号认证配置，不进入仓库 |
-| `/var/lib/folio-caddy/` | TLS 证书和续期状态 |
-| `/var/backups/folio/` | 更新前的数据备份 |
-| `/opt/folio/Caddyfile` | 公网 HTTPS 配置 |
-| `/etc/folio/folio.env` | 实际服务地址，仅保存在服务器上 |
+| `/opt/doraread/current` | 当前发布目录的符号链接 |
+| `/opt/doraread/releases/` | 各次发布的二进制和静态文件 |
+| `/var/lib/doraread/doraread.db` | 正文、历史版本、评论、书签、图片和阅读状态 |
+| `/var/lib/doraread/account.json` | 账号认证配置，不进入仓库 |
+| `/var/lib/doraread-caddy/` | TLS 证书和续期状态 |
+| `/var/backups/doraread/` | 更新前的数据备份 |
+| `/opt/doraread/Caddyfile` | 公网 HTTPS 配置 |
+| `/etc/doraread/doraread.env` | 实际服务地址，仅保存在服务器上 |
 
-首次安装前，将 `deploy/folio.env.example` 复制到服务器的 `/etc/folio/folio.env`，填入实际的 `FOLIO_ORIGIN` 和 `FOLIO_HOST`，并设置文件权限为 `0600`。两个 systemd 服务通过 `EnvironmentFile` 读取配置；Caddy 模板使用 `{$FOLIO_HOST}`，应用服务使用 `${FOLIO_ORIGIN}`。
+首次安装前，将 `deploy/doraread.env.example` 复制到服务器的 `/etc/doraread/doraread.env`，填入实际的 `DORAREAD_ORIGIN` 和 `DORAREAD_HOST`，并设置文件权限为 `0600`。两个 systemd 服务通过 `EnvironmentFile` 读取配置；Caddy 模板使用 `{$DORAREAD_HOST}`，应用服务使用 `${DORAREAD_ORIGIN}`。
 
-Caddy 自动申请并续期证书。`default_sni {$FOLIO_HOST}` 用于兼容访问 IP 时不发送 SNI 的客户端。不要在更新静态文件时删除证书状态目录。
+Caddy 自动申请并续期证书。`default_sni {$DORAREAD_HOST}` 用于兼容访问 IP 时不发送 SNI 的客户端。不要在更新静态文件时删除证书状态目录。
 
 查看服务状态与日志：
 
 ```bash
-systemctl status folio folio-caddy
-journalctl -u folio -n 80 --no-pager
-journalctl -u folio-caddy -n 80 --no-pager
-curl -fsS "${FOLIO_ORIGIN}/api/health"
+systemctl status doraread doraread-caddy
+journalctl -u doraread -n 80 --no-pager
+journalctl -u doraread-caddy -n 80 --no-pager
+curl -fsS "${DORAREAD_ORIGIN}/api/health"
 ```
 
 ### 主干自动发布
 
 更新完成并通过相关检查后，通过 PR 自动合入 `main`。主干新提交触发 `.github/workflows/release.yml`：检查、构建网页和 Linux 二进制，再通过短期 GitHub OIDC 身份部署到 CVM。每次发布使用独立版本号和提交号，部署后同时检查资料库服务、OpenAI 服务和网页文件的构建提交。
 
-服务器地址保存在 Actions 的 `FOLIO_DEPLOY_HOST` 加密配置中。构建包不包含账号、密钥、订阅、用户文档或数据库。接收服务只接受本仓库主干的指定工作流；发布前备份整个资料目录，失败时回滚代码，保留当前数据库。
+服务器地址保存在 Actions 的 `DORAREAD_DEPLOY_HOST` 加密配置中。构建包不包含账号、密钥、订阅、用户文档或数据库。接收服务只接受本仓库主干的指定工作流；发布前备份整个资料目录，失败时回滚代码，保留当前数据库。
 
-安装、信任配置、回执和恢复方式见 [主干自动发布说明](integrations/cvm-release-agent/README.md)。发布状态可在仓库 Actions 中查看，成功版本记录在 CVM 的 `/var/lib/folio-deploy/current.json`。项目交付约定见 [AGENTS.md](AGENTS.md)。
+安装、信任配置、回执和恢复方式见 [主干自动发布说明](integrations/cvm-release-agent/README.md)。发布状态可在仓库 Actions 中查看，成功版本记录在 CVM 的 `/var/lib/doraread-deploy/current.json`。项目交付约定见 [AGENTS.md](AGENTS.md)。
 
 ### 手工应急更新
 
@@ -207,41 +207,43 @@ curl -fsS "${FOLIO_ORIGIN}/api/health"
 
 ```bash
 cd server
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o ../deploy/folio-server .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o ../deploy/doraread-server .
 cd ..
-COPYFILE_DISABLE=1 tar -czf deploy/folio-web.tar.gz dist examples deploy/Caddyfile deploy/folio.service deploy/folio-caddy.service deploy/update-remote.sh deploy/ai.json
+COPYFILE_DISABLE=1 tar -czf deploy/doraread-web.tar.gz dist examples deploy/Caddyfile deploy/doraread.service deploy/doraread-caddy.service deploy/update-remote.sh deploy/ai.json
 ```
 
-上传 `folio-server` 和 `folio-web.tar.gz` 到 CVM 的 `/tmp/` 后，在 CVM 执行本项目的 `deploy/update-remote.sh`。更新脚本先准备新目录，再停服务并备份数据，切换目录后重新启动并检查健康状态。更新失败时恢复旧发布目录；不要为代码回滚覆盖现有用户资料库。
+上传 `doraread-server` 和 `doraread-web.tar.gz` 到 CVM 的 `/tmp/` 后，在 CVM 执行本项目的 `deploy/update-remote.sh`。更新脚本先准备新目录，再停服务并备份数据，切换目录后重新启动并检查健康状态。更新失败时恢复旧发布目录；不要为代码回滚覆盖现有用户资料库。
 
 ### AI 连接
 
-CVM 的 `/var/lib/folio/ai.json` 指向本机双 API 网关。网关分别处理 DeepSeek 和 OpenAI；OpenAI 使用独立的 CVM 服务，必要时通过仅监听本机的订阅代理出网。两种 API 均可在 Mac 关闭后继续使用。`/api/ai/models` 和 `/api/ai/ask` 要求登录，提问接口还检查文档版本、模型、输入长度和并发数量。生成过程中不持有资料库锁；关闭请求会向上游传递取消操作。
+CVM 的 `/var/lib/doraread/ai.json` 指向本机双 API 网关。网关分别处理 DeepSeek 和 OpenAI；OpenAI 使用独立的 CVM 服务，必要时通过仅监听本机的订阅代理出网。两种 API 均可在 Mac 关闭后继续使用。`/api/ai/models` 和 `/api/ai/ask` 要求登录，提问接口还检查文档版本、模型、输入长度和并发数量。生成过程中不持有资料库锁；关闭请求会向上游传递取消操作。
 
 ### DoraEval
 
-Folio 可选接入同机 DoraEval。在 `/etc/folio/folio.env` 设置 `DORAEVAL_BASE_URL` 后，阅读、Agent 路由、文档修改和全文补充的系统提示词从 DoraEval Prompt 获取，Skill 列表从 DoraEval 读取并写回，AI 请求会上报包含 `AGENT`、`TOOL`、`RETRIEVER`、`LLM` Span 的 Trace。聊天窗口通过单个 `/api/ai/agent` 请求执行 Agent Loop：`route_question` 作为主 Agent 的 Tool 判断回答或改稿，随后在同一 Trace 中继续执行，不再产生独立的路由 Trace。流式回答完成事件中的输入、输出 token 会写入对应 LLM 或 Tool Span，DoraEval 据此汇总 token 并估算 cost。Prompt 和 Skill 默认缓存 60 秒，可用 `DORAEVAL_CACHE_TTL` 调整；DoraEval 不可用时使用代码内置提示词和本机旧 Skill，避免对话完全中断。
+DoraRead 可选接入同机 DoraEval。在 `/etc/doraread/doraread.env` 设置 `DORAEVAL_BASE_URL` 后，阅读、Agent 路由、文档修改和全文补充的系统提示词从 DoraEval Prompt 获取，Skill 列表从 DoraEval 读取并写回，AI 请求会上报包含 `AGENT`、`TOOL`、`RETRIEVER`、`LLM` Span 的 Trace。聊天窗口通过单个 `/api/ai/agent` 请求执行 Agent Loop：`route_question` 作为主 Agent 的 Tool 判断回答或改稿，随后在同一 Trace 中继续执行，不再产生独立的路由 Trace。流式回答完成事件中的输入、输出 token 会写入对应 LLM 或 Tool Span，DoraEval 据此汇总 token 并估算 cost。Prompt 和 Skill 默认缓存 60 秒，可用 `DORAEVAL_CACHE_TTL` 调整；DoraEval 不可用时使用代码内置提示词和本机旧 Skill，避免对话完全中断。
 
-首次接入可运行一次 `folio-server -data /var/lib/folio -sync-doraeval`。该命令只创建缺失的托管 Prompt，并将本地旧 Skill、MCP 服务及已发现的工具复制到 DoraEval。迁移保留 MCP 服务 ID，已有会话可继续使用。服务名固定为 `folio-reader`，Agent 版本使用当前发布版本与提交号。DoraEval 需要的变量见 `deploy/folio.env.example`。
+产品和代码仓库已改名为 DoraRead，但 DoraEval 的 `service name`、标签、Trace 名称、属性键和 Prompt slug 继续沿用 `folio-reader` / `folio-*` 稳定标识。它们用于串联存量 Trace、评估器、看板和托管 Prompt，不应随品牌名变化。只有显式设置上面的 `DORAEVAL_*_PROMPT_SLUG` 时才切换到其他 Prompt。
+
+首次接入可运行一次 `doraread-server -data /var/lib/doraread -sync-doraeval`。该命令只创建缺失的托管 Prompt，并将本地旧 Skill、MCP 服务及已发现的工具复制到 DoraEval。迁移保留 MCP 服务 ID，已有会话可继续使用。上报服务名固定为 `folio-reader`，Agent 版本使用当前发布版本与提交号。DoraEval 需要的变量见 `deploy/doraread.env.example`。
 
 ### Jev 路由
 
-在 `/etc/folio/folio.env` 设置 `JEV_API_KEY` 后，`route_question` 优先调用 EdgeOne Makers 的 Jev（`@makers/jev`）做回答/改稿决策。Jev 只支持 `/v1/systemone` 结构化判断，不进入聊天模型列表，也不参与最终回答生成；请求失败、超时或返回无效选项时自动回退到原 LLM 路由。可用 `JEV_BASE_URL` 和 `JEV_MODEL` 覆盖默认地址与模型别名。
+在 `/etc/doraread/doraread.env` 设置 `JEV_API_KEY` 后，`route_question` 优先调用 EdgeOne Makers 的 Jev（`@makers/jev`）做回答/改稿决策。Jev 只支持 `/v1/systemone` 结构化判断，不进入聊天模型列表，也不参与最终回答生成；请求失败、超时或返回无效选项时自动回退到原 LLM 路由。可用 `JEV_BASE_URL` 和 `JEV_MODEL` 覆盖默认地址与模型别名。
 
 新增的 [CVM OpenAI 服务](integrations/openai-cvm-service/README.md) 提供静态 Go 二进制、systemd 服务、每日订阅更新和节点自动切换。密钥、订阅 URL 和节点配置保存在 CVM 私有目录中。订阅更新先校验、热加载并测试出口，通过后才保存；失败时保留或恢复上一份可用配置。当前部署每天北京时间 04:00 更新订阅，每 60 秒检测节点。
 
-仓库仍保留原 Mac 桥接服务，用于本地开发或迁移回滚。旧的 `com.folio.ai-bridge` LaunchAgent 调用 `integrations/openai-stream-service`，监听 `127.0.0.1:18788`，通过 SSH 转发到 CVM 的回环端口。桥接配置位于 `~/.config/folio-ai-bridge/`，日志位于 `~/Library/Logs/folio-ai-bridge/`。需要恢复旧连接时，先配置本机 `~/.config/openai-stream-service/api-key`，再提供 SSH 密钥和已核验的主机指纹文件：
+仓库仍保留 Mac 桥接服务，用于本地开发或迁移回滚。`com.doraread.ai-bridge` LaunchAgent 调用 `integrations/openai-stream-service`，监听 `127.0.0.1:18788`，通过 SSH 转发到 CVM 的回环端口。桥接配置位于 `~/.config/doraread-ai-bridge/`，日志位于 `~/Library/Logs/doraread-ai-bridge/`。需要恢复连接时，先配置本机 `~/.config/openai-stream-service/api-key`，再提供 SSH 密钥和已核验的主机指纹文件：
 
 ```bash
 npm --prefix integrations/openai-stream-service ci
-FOLIO_SSH_TARGET=deploy-user@your-server node scripts/install-ai-bridge.mjs /path/to/ssh-key.pem /path/to/known_hosts
+DORAREAD_SSH_TARGET=deploy-user@your-server node scripts/install-ai-bridge.mjs /path/to/ssh-key.pem /path/to/known_hosts
 ```
 
 安装脚本将 SSH 密钥副本保存在权限为 `0700` 的配置目录中，密钥文件权限为 `0600`。SSH 目标写入同一私有目录的 `config.json`，不硬编码在脚本中。第三个参数可以指定已有 `openai-stream-service` 目录。恢复桥接服务后，还需将网关的 OpenAI 上游改回对应转发端口；不要覆盖 DeepSeek 设置。
 
 ## 数据与迁移
 
-本机资料目录为 `~/Library/Application Support/墨读 Folio/`：
+本机资料目录为 `~/Library/Application Support/DoraRead/`。首次启动会把旧版 `墨读 Folio` 目录复制过来，并保留原目录作为迁移回滚来源：
 
 - `cloud.json`：服务地址与本地文件关联，不含密码。
 - `cloud-auth.json`：迁移时生成的一次性会话，首次启动后删除。
@@ -258,11 +260,11 @@ node scripts/verify-cloud.mjs
 
 验证使用临时桌面资料目录，确认默认 HTTPS 地址、身份认证、迁移评论和菜单滚动尺寸。`scripts/smoke-packaged.mjs` 保留用于旧版纯本地 App，不能替代云端验证。
 
-服务端唯一的文档存储为 `/var/lib/folio/folio.db`。`documents` 表保存文档元信息和完整批注状态，`document_versions` 表保存按 SHA256 标识的正文历史，`document_assets` 表保存图片，`library_state` 表保存最近阅读、设置和设备会话。正文与批注通过同一个 SQLite 事务提交，启用 WAL 和完整同步。
+服务端唯一的文档存储为 `/var/lib/doraread/doraread.db`。升级时若该文件不存在，会先 checkpoint 旧 `folio.db` 的 WAL，再复制为 `doraread.db`，旧文件保留用于回滚。`documents` 表保存文档元信息和完整批注状态，`document_versions` 表保存按 SHA256 标识的正文历史，`document_assets` 表保存图片，`library_state` 表保存最近阅读、设置和设备会话。正文与批注通过同一个 SQLite 事务提交，启用 WAL 和完整同步。
 
 升级时自动读取旧 `library.json` 和文档目录，将所有正文版本、图片及批注一次性迁入数据库。只有完整迁移成功后才提交，失败时保留原始文件以便修复重试；数据库已经初始化后，不再从旧 JSON 恢复或覆盖数据。核对迁移结果后，可把旧文件归档到服务器备份目录。
 
-登录后可访问 `/api/backup` 下载从数据库导出的当前正文、图片和资料库 ZIP。完整恢复还需要服务器上的 `account.json`；操作系统级备份应先停止服务后备份整个 `/var/lib/folio/`，或使用 SQLite 在线备份接口，不能在运行中只复制 `folio.db` 而遗漏 WAL。
+登录后可访问 `/api/backup` 下载从数据库导出的当前正文、图片和资料库 ZIP。完整恢复还需要服务器上的 `account.json`；操作系统级备份应先停止服务后备份整个 `/var/lib/doraread/`，或使用 SQLite 在线备份接口，不能在运行中只复制 `doraread.db` 而遗漏 WAL。
 
 ## 项目结构
 

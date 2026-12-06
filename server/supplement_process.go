@@ -79,7 +79,7 @@ func (p *supplementProcess) observe(progress supplementProgress) error {
 }
 
 func (s *Server) reportSupplement(w http.ResponseWriter, r *http.Request, input SupplementInput) {
-	trace := s.traceInput(w, "FolioDocumentSupplement", AIInput{Path: input.Path, Version: input.Version, Model: input.Model, Question: input.Question, SessionID: input.SessionID, TurnID: input.TurnID})
+	trace := s.traceInput(w, doraTraceSupplement, AIInput{Path: input.Path, Version: input.Version, Model: input.Model, Question: input.Question, SessionID: input.SessionID, TurnID: input.TurnID})
 	p := supplementProcess{w: w, controller: http.NewResponseController(w), span: trace.startSpan(doraeval.SpanPlan, "整理过程", input.ConversationScope)}
 	if p.span != nil {
 		p.span.span.SetRequest(Object{"scope": input.ConversationScope, "mode": input.Mode, "targetId": input.TargetID, "model": input.Model, "maxAttempts": maxSupplementAttempts})

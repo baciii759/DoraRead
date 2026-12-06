@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Check, CheckCheck, ChevronDown, MessageCircle, Mess
 import type { Anchor, Message, Thread } from '../types';
 import { IconButton } from './UI';
 import FloatingMenu from './FloatingMenu';
-import { folio, isCloud, modifierKey } from '../platform';
+import { doraread, isCloud, modifierKey } from '../platform';
 import { renderMarkdown } from '../lib/markdown';
 import { usePanelFocus } from '../lib/mobile';
 
@@ -30,18 +30,18 @@ export function CommentMarkdown({ text }: { text: string }) {
       if (code) {
         event.preventDefault();
         const label = copy.textContent;
-        void folio.copy(code).then(() => { copy.textContent = '已复制'; setTimeout(() => { copy.textContent = label; }, 1500); }).catch(() => {});
+        void doraread.copy(code).then(() => { copy.textContent = '已复制'; setTimeout(() => { copy.textContent = label; }, 1500); }).catch(() => {});
       }
       return;
     }
     const link = target.closest('a');
     if (link) {
       event.preventDefault();
-      if (!link.getAttribute('href')?.startsWith('#')) void folio.external(link.href).catch(() => {});
+      if (!link.getAttribute('href')?.startsWith('#')) void doraread.external(link.href).catch(() => {});
     }
   }} dangerouslySetInnerHTML={{ __html: html }}/>;
 }
-const panelWidthKey = (mode: 'comments' | 'ai', compact: boolean) => `${mode === 'ai' ? 'folio-ai-panel-width' : 'folio-comments-panel-width'}${compact ? '-compact' : ''}`;
+const panelWidthKey = (mode: 'comments' | 'ai', compact: boolean) => `${mode === 'ai' ? 'doraread-ai-panel-width' : 'doraread-comments-panel-width'}${compact ? '-compact' : ''}`;
 function readPanelWidth(mode: 'comments' | 'ai', compact = false) {
   const fallback = compact ? window.innerWidth : mode === 'ai' ? 390 : 320;
   try {
