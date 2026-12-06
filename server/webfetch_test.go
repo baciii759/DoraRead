@@ -40,9 +40,14 @@ func TestFetchWebPageRejectsLoopback(t *testing.T) {
 }
 
 func TestWebFetchToolIsAvailableWithoutQuestionURL(t *testing.T) {
-	previous := webPageFetcher
-	defer func() { webPageFetcher = previous }()
+	previousFetch, previousSearch := webPageFetcher, webSearchFetcher
+	defer func() {
+		webPageFetcher, webSearchFetcher = previousFetch, previousSearch
+	}()
 	var fetches atomic.Int32
+	webSearchFetcher = func(_ context.Context, query string) ([]webSearchResult, error) {
+		return []webSearchResult{{Title: "最新公开内容", URL: "https://example.com/latest", Snippet: "候选来源"}}, nil
+	}
 	webPageFetcher = func(_ context.Context, raw string) (webPage, error) {
 		fetches.Add(1)
 		if raw != "https://example.com/latest" {
@@ -65,12 +70,15 @@ func TestWebFetchToolIsAvailableWithoutQuestionURL(t *testing.T) {
 	planner := func(w http.ResponseWriter, r *http.Request) {
 		var body Object
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if planned.Add(1) == 1 {
+		switch planned.Add(1) {
+		case 1:
 			catalogPrompt, _ = body["prompt"].(string)
+			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webSearchToolKey, Arguments: `{"query":"最新公开内容"}`, Reason: "先搜索候选来源"})
+		case 2:
 			writeMCPDecision(w, mcpDecision{Action: "call", Tool: webFetchToolKey, Arguments: `{"url":"https://example.com/latest"}`, Reason: "读取需要的网页"})
-			return
+		default:
+			writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "信息已足够"})
 		}
-		writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "信息已足够"})
 	}
 	s, input := setupAIWithPlanner(t, main, planner)
 	input["question"] = "帮我查一下最新的公开内容"

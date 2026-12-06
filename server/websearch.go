@@ -26,6 +26,37 @@ type webSearchResult struct {
 
 var webSearchFetcher = searchWeb
 
+func requiresWebResearch(question string, attachmentIDs []string) bool {
+	if len(attachmentIDs) > 0 {
+		return false
+	}
+	question = strings.ToLower(strings.TrimSpace(question))
+	if strings.Contains(question, "http://") || strings.Contains(question, "https://") {
+		return false
+	}
+	for _, marker := range []string{"搜索", "检索", "查找", "查询", "查一下", "找一下", "找到", "获取", "下载", "打开网页"} {
+		if strings.Contains(question, marker) {
+			return true
+		}
+	}
+	needsFullText := false
+	for _, marker := range []string{"原文", "全文", "完整内容", "全书"} {
+		if strings.Contains(question, marker) {
+			needsFullText = true
+			break
+		}
+	}
+	if !needsFullText {
+		return false
+	}
+	for _, marker := range []string{"补充", "添加", "写入", "编辑", "修改", "整理", "沉淀", "到文档"} {
+		if strings.Contains(question, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func callWebSearchTool(ctx context.Context, arguments Object) (Object, error) {
 	query, _ := arguments["query"].(string)
 	query = strings.TrimSpace(query)
