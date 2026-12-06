@@ -41,10 +41,22 @@ func TestAIModelsMetadataAndReasoningValidation(t *testing.T) {
 }
 
 func setupAI(t *testing.T, handler http.HandlerFunc) (*Server, Object) {
+	return setupAIWithPlanner(t, handler, nil)
+}
+
+func setupAIWithPlanner(t *testing.T, handler, planner http.HandlerFunc) (*Server, Object) {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/models" {
 			jsonResponse(w, 200, AIModels{Default: "test-model", Models: []string{"test-model", "other-model"}})
+			return
+		}
+		if aiRequestFormatName(r) == "mcp_tool_decision" {
+			if planner != nil {
+				planner(w, r)
+			} else {
+				writeMCPDecision(w, mcpDecision{Action: "finish", Arguments: "{}", Reason: "无需工具"})
+			}
 			return
 		}
 		handler(w, r)
@@ -57,6 +69,35 @@ func setupAI(t *testing.T, handler http.HandlerFunc) (*Server, Object) {
 		t.Fatal(err)
 	}
 	return s, Object{"path": "cloud:" + doc.ID, "version": doc.Version, "model": "test-model", "question": "Explain this passage", "anchor": Object{"quote": "Selected passage.", "prefix": "", "suffix": ""}, "history": []any{}}
+}
+
+func aiRequestFormatName(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		return jsonFormatName(r.FormValue("format"))
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return ""
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var payload struct {
+		Format map[string]any `json:"format"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	name, _ := payload.Format["name"].(string)
+	return name
+}
+
+func jsonFormatName(raw string) string {
+	var payload struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal([]byte(raw), &payload) != nil {
+		return ""
+	}
+	return payload.Name
 }
 func TestAIRequiresAuthenticationAndValidSelection(t *testing.T) {
 	calls := 0
@@ -90,7 +131,7 @@ func TestAIStreamsSelectionWithoutSendingWholeDocument(t *testing.T) {
 			t.Error("incorrect AI context")
 		}
 		instructions, _ := body["instructions"].(string)
-		if !strings.Contains(instructions, "文档未涉及此内容，以下为通用知识") || !strings.Contains(instructions, "不要拒答") || !strings.Contains(instructions, "不得虚构文档原文") || !strings.Contains(instructions, "超出你的可靠知识范围") {
+		if !strings.Contains(instructions, "文档未涉及此内容，以下为通用知识") || !strings.Contains(instructions, "不要拒答") || !strings.Contains(instructions, "不得虚构文档原文") || !strings.Contains(instructions, "超出你的可靠知识范围") || !strings.Contains(instructions, "fetch_web_page") || !strings.Contains(instructions, "默认提供") {
 			t.Error("general-knowledge fallback is missing from instructions")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

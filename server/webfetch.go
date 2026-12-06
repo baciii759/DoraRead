@@ -18,22 +18,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baciii759/DoraEval/sdk/go/doraeval"
 	nethtml "golang.org/x/net/html"
 )
 
 const (
-	maxQuestionURLs     = 3
 	maxWebPageBytes     = 48 << 10
-	maxWebTotalBytes    = 120 << 10
 	maxWebResponseBytes = 3 << 20
 	maxWebLinksBytes    = 8 << 10
 	maxWebEmbeddedBytes = 16 << 10
 )
 
 var (
-	webURLPattern  = regexp.MustCompile(`https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+`)
-	webIntent      = regexp.MustCompile(`(?i)这个链接|该链接|链接内容|这个页面|该页面|网页|打开|浏览|访问|看一下|看看|browse|open (the|this) (link|page)|fetch`)
 	webPageFetcher = fetchWebPage
 	webJSONScript  = regexp.MustCompile(`(?is)<script\b[^>]*\btype\s*=\s*(?:["']application/(?:ld\+)?json[^"']*["']|application/(?:ld\+)?json)[^>]*>(.*?)</script>`)
 	webSkipTags    = map[string]bool{"script": true, "style": true, "noscript": true, "svg": true, "template": true, "iframe": true, "canvas": true}
@@ -129,69 +124,6 @@ func blockedWebIP(ip net.IP) bool {
 		return true
 	}
 	return false
-}
-
-func extractWebURLs(text string) []string {
-	seen := map[string]bool{}
-	out := []string{}
-	for _, match := range webURLPattern.FindAllString(text, -1) {
-		value := strings.TrimRight(match, ".,;:!?)]}>'\"")
-		if value == "" || seen[value] {
-			continue
-		}
-		seen[value] = true
-		out = append(out, value)
-		if len(out) >= maxQuestionURLs {
-			break
-		}
-	}
-	return out
-}
-
-// questionURLs looks at the current message first, then falls back to recent
-// questions when the user refers back to a link without repeating it.
-func questionURLs(question string, history []AITurn) []string {
-	urls := extractWebURLs(question)
-	if len(urls) > 0 || !webIntent.MatchString(question) {
-		return urls
-	}
-	for index := len(history) - 1; index >= 0 && index >= len(history)-3; index-- {
-		if urls = extractWebURLs(history[index].Question); len(urls) > 0 {
-			return urls
-		}
-	}
-	return nil
-}
-
-func (s *Server) fetchQuestionPages(ctx context.Context, question string, history []AITurn, trace *aiTrace) []webPage {
-	urls := questionURLs(question, history)
-	pages := []webPage{}
-	total := 0
-	for _, raw := range urls {
-		parsed, err := url.Parse(raw)
-		if err != nil || parsed.Host == "" {
-			continue
-		}
-		span := trace.startSpan(doraeval.SpanRetriever, "fetch web page "+parsed.Host, raw)
-		page, fetchErr := webPageFetcher(ctx, raw)
-		if fetchErr != nil {
-			page = webPage{URL: raw, Host: parsed.Host, Title: parsed.Host, Text: "抓取失败：" + publicErrorText(fetchErr), Note: "服务端抓取失败，请按失败原因说明，不要编造页面内容。"}
-		}
-		span.End(fmt.Sprintf("%d bytes", len(page.Text)), fetchErr)
-		if total+len(page.Text) > maxWebTotalBytes {
-			page.Text = limitTextBytes(page.Text, maxWebTotalBytes-total)
-		}
-		total += len(page.Text)
-		pages = append(pages, page)
-		if total >= maxWebTotalBytes {
-			break
-		}
-	}
-	return pages
-}
-
-func publicErrorText(err error) string {
-	return err.Error()
 }
 
 func fetchWebPage(ctx context.Context, raw string) (webPage, error) {
