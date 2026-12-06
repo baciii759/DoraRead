@@ -3,7 +3,7 @@ module folio/server
 go 1.26.0
 
 require (
-	github.com/baciii759/DoraEval/sdk/go v0.0.0-20261130053627-1b49c0ce1146
+	github.com/baciii759/DoraEval/sdk/go v0.0.0-20261206005143-b5e665018207
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/yuin/goldmark v1.8.7

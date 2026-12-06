@@ -1,5 +1,5 @@
-github.com/baciii759/DoraEval/sdk/go v0.0.0-20261130053627-1b49c0ce1146 h1:ccYPG9qjHFnVtYPdsJX3Prn+XhiWaM3D8yL1VM0AQB8=
-github.com/baciii759/DoraEval/sdk/go v0.0.0-20261130053627-1b49c0ce1146/go.mod h1:GaQfNBUPnoFd9nExohaMi/kwhAXuPh0iNCBX4qfSCLU=
+github.com/baciii759/DoraEval/sdk/go v0.0.0-20261206005143-b5e665018207 h1:WnyYbrL5c6arso8aLht9qQGF4/c68wk59cTiksPdWO0=
+github.com/baciii759/DoraEval/sdk/go v0.0.0-20261206005143-b5e665018207/go.mod h1:GaQfNBUPnoFd9nExohaMi/kwhAXuPh0iNCBX4qfSCLU=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
