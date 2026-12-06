@@ -77,7 +77,7 @@ func TestWebFetchToolIsAvailableWithoutQuestionURL(t *testing.T) {
 	if w := call(t, s, "POST", "/api/ai/ask", input, true); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	for _, expected := range []string{webFetchToolKey, "fetch_web_page"} {
+	for _, expected := range []string{webSearchToolKey, "search_web", webFetchToolKey, "fetch_web_page"} {
 		if !strings.Contains(catalogPrompt, expected) {
 			t.Fatalf("default tool catalog is missing %q", expected)
 		}
