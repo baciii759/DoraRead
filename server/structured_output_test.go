@@ -47,3 +47,75 @@ func TestCheckedOutputStopsOnInterruptedStream(t *testing.T) {
 		t.Fatal(err, calls)
 	}
 }
+
+func TestUnwrapJSONFenceAndNormalizeMCPDecision(t *testing.T) {
+	fenced := "```json\n{\"action\":\"call\",\"tool\":\"search_web\",\"arguments\":{\"query\":\"superpowers\"},\"reason\":\"检索资料\"}\n```"
+	unwrapped := unwrapJSONFence([]byte(fenced))
+	normalized := normalizeMCPDecisionRaw(unwrapped)
+	if err := validateJSONSchema(normalized, mcpDecisionFormat()["schema"]); err != nil {
+		t.Fatalf("fenced object-arguments decision failed validation: %v (%s)", err, normalized)
+	}
+	var decision mcpDecision
+	if err := decodeSingleJSON(normalized, &decision); err != nil {
+		t.Fatal(err)
+	}
+	if decision.Arguments != `{"query":"superpowers"}` {
+		t.Fatalf("unexpected arguments: %q", decision.Arguments)
+	}
+
+	// Prose outside a fence must NOT be unwrapped.
+	prose := "说明如下：\n```json\n{\"action\":\"answer\"}\n```"
+	if string(unwrapJSONFence([]byte(prose))) != prose {
+		t.Fatal("prose outside fence was unexpectedly unwrapped")
+	}
+
+	// Tool resolution falls back to unique Name and rejects ambiguous duplicate Names.
+	bindings := []mcpBoundTool{
+		{Key: webSearchToolKey, MCPToolDescription: webSearchTool},
+		{Key: "srv1:dup", MCPToolDescription: MCPToolDescription{Name: "dup"}},
+		{Key: "srv2:dup", MCPToolDescription: MCPToolDescription{Name: "dup"}},
+	}
+	if got := resolveMCPBoundTool(bindings, "search_web"); got == nil || got.Key != webSearchToolKey {
+		t.Fatalf("unique name fallback failed: %+v", got)
+	}
+	if got := resolveMCPBoundTool(bindings, "dup"); got != nil {
+		t.Fatalf("ambiguous duplicate name should not resolve: %+v", got)
+	}
+	if got := resolveMCPBoundTool(bindings, "srv2:dup"); got == nil || got.Key != "srv2:dup" {
+		t.Fatalf("exact key match failed: %+v", got)
+	}
+}
+
+func TestCheckedOutputIncludesSchemaOnRetryAndAcceptsFencedMCPDecision(t *testing.T) {
+	attempts := 0
+	var got mcpDecision
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		var body Object
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		attempts++
+		switch attempts {
+		case 1:
+			// Simulate proxy ignoring response_format and returning invalid action + missing reason.
+			streamFixture(w, "```json\n{\"action\":\"call_tool\",\"tool\":\"search_web\",\"arguments\":{\"query\":\"superpowers\"}}\n```")
+		default:
+			prompt, _ := body["prompt"].(string)
+			if !strings.Contains(prompt, `"schema"`) || !strings.Contains(prompt, `"enum":["call","finish"]`) {
+				t.Errorf("retry feedback did not include JSON schema: %s", prompt)
+			}
+			streamFixture(w, "```json\n{\"action\":\"call\",\"tool\":\"search_web\",\"arguments\":{\"query\":\"superpowers\"},\"reason\":\"检索公开资料\"}\n```")
+		}
+	}
+	s, _ := setupAIWithPlanner(t, handler, handler)
+	err := s.checkedOutput(t.Context(), structuredRequest{
+		model:     "test-model",
+		prompt:    "fixture",
+		format:    mcpDecisionFormat(),
+		maxBytes:  4096,
+		normalize: normalizeMCPDecisionRaw,
+	}, func(raw []byte) error {
+		return decodeSingleJSON(raw, &got)
+	})
+	if err != nil || attempts != 2 || got.Action != "call" || got.Arguments != `{"query":"superpowers"}` {
+		t.Fatalf("unexpected result: err=%v attempts=%d got=%+v", err, attempts, got)
+	}
+}

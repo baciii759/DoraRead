@@ -246,10 +246,10 @@ func (s *Service) serveCompatible(w http.ResponseWriter, r *http.Request, input 
 		_ = json.Unmarshal(input.Format, &format)
 		if strings.HasPrefix(input.Model, "deepseek-") {
 			payload["response_format"] = map[string]any{"type": "json_object"}
-			instructions += "\n输出必须严格满足以下 JSON Schema：\n" + string(input.Format)
 		} else {
 			payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": format["name"], "strict": format["strict"], "schema": format["schema"]}}
 		}
+		instructions += "\n输出必须严格满足以下 JSON Schema（只输出单个纯 JSON 对象，不要使用 Markdown 代码块）：\n" + string(input.Format)
 	}
 	messages := []any{}
 	if instructions != "" {
