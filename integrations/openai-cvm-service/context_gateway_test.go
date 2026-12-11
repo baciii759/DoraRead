@@ -44,6 +44,35 @@ func TestContextCompatibleRequestEnforcesOutputLimitAndRecordsTranslatedPayload(
 		t.Fatal("credential entered diagnostics")
 	}
 }
+
+func TestContextCompatibleRequestEmbedsJSONSchemaInSystemPromptForAllModels(t *testing.T) {
+	var wire map[string]any
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&wire)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"action\\\":\\\"finish\\\",\\\"tool\\\":\\\"\\\",\\\"arguments\\\":\\\"{}\\\",\\\"reason\\\":\\\"ok\\\"}\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer provider.Close()
+	service := newService(Config{DefaultModel: "other", GatewayURL: provider.URL}, "unused-native-key", provider.Client())
+	service.gateway = &gatewaySettings{Upstreams: []compatibleProvider{{Name: "ZeroCat", BaseURL: provider.URL + "/v1", APIKey: "fixture-provider-key", Models: []string{"claude-opus-5-5"}}}}
+	body := `{"prompt":"plan","model":"claude-opus-5-5","instructions":"system rules","max_output_tokens":512,"format":{"type":"json_schema","name":"mcp_tool_decision","strict":true,"schema":{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["call","finish"]}},"required":["action"]}}}`
+	r := httptest.NewRequest("POST", "http://127.0.0.1/api/chat", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	service.dispatcher().ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	messages := wire["messages"].([]any)
+	sysContent := messages[0].(map[string]any)["content"].(string)
+	if !strings.Contains(sysContent, "mcp_tool_decision") || !strings.Contains(sysContent, `"enum":["call","finish"]`) {
+		t.Fatalf("system prompt did not embed JSON schema for non-deepseek model: %s", sysContent)
+	}
+	rf, _ := wire["response_format"].(map[string]any)
+	if rf["type"] != "json_schema" {
+		t.Fatalf("expected json_schema response_format to remain set: %+v", rf)
+	}
+}
 func TestPrivateNativeFailuresContainRequestAndRawErrorOnlyWhenOptedIn(t *testing.T) {
 	service := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", "req-native-failed")

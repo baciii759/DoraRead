@@ -17,6 +17,50 @@ type structuredRequest struct {
 	format                                       Object
 	files                                        []attachmentBlob
 	maxBytes                                     int
+	normalize                                    func([]byte) []byte
+}
+
+// unwrapJSONFence strips a single surrounding Markdown code fence (``` or ```json)
+// when an upstream OpenAI-compatible proxy ignores response_format and wraps a
+// pure JSON object in a fenced block. Outputs with prose outside the fence are
+// left untouched so validation still rejects and repairs them.
+func unwrapJSONFence(raw []byte) []byte {
+	trimmed := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(trimmed, "```") {
+		return raw
+	}
+	newline := strings.IndexByte(trimmed, '\n')
+	if newline < 0 {
+		return raw
+	}
+	header := strings.TrimSpace(trimmed[3:newline])
+	if header != "" && !strings.EqualFold(header, "json") {
+		return raw
+	}
+	rest := trimmed[newline+1:]
+	if !strings.HasSuffix(rest, "```") {
+		return raw
+	}
+	body := rest[:len(rest)-3]
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		return raw
+	}
+	inner := strings.TrimSpace(body)
+	if !strings.HasPrefix(inner, "{") || !strings.HasSuffix(inner, "}") {
+		return raw
+	}
+	return []byte(inner)
+}
+
+func validateSingleJSON(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := uniqueJSON(dec, 0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("只允许输出一个完整 JSON 对象")
+	}
+	return nil
 }
 
 // Validate the JSON document before handing it to a Go struct decoder, which
@@ -55,12 +99,8 @@ func uniqueJSON(dec *json.Decoder, depth int) error {
 }
 
 func validateJSONSchema(raw []byte, schema any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := uniqueJSON(dec, 0); err != nil {
+	if err := validateSingleJSON(raw); err != nil {
 		return err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("只允许输出一个完整 JSON 对象")
 	}
 	var definition jsonschema.Schema
 	data, err := json.Marshal(schema)
@@ -111,9 +151,16 @@ func (s *Server) checkedOutput(ctx context.Context, req structuredRequest, check
 			span.End("", err)
 			return err
 		}
-		err = validateJSONSchema(raw, req.format["schema"])
+		candidate := unwrapJSONFence(raw)
+		err = validateSingleJSON(candidate)
+		if err == nil && req.normalize != nil {
+			candidate = req.normalize(candidate)
+		}
 		if err == nil {
-			err = check(raw)
+			err = validateJSONSchema(candidate, req.format["schema"])
+		}
+		if err == nil {
+			err = check(candidate)
 		}
 		if err != nil && span != nil {
 			span.span.AddEvent("结构化输出校验失败", Object{"attempt": attempt, "error": err.Error(), "retry": attempt < 3})
@@ -125,8 +172,17 @@ func (s *Server) checkedOutput(ctx context.Context, req structuredRequest, check
 		if attempt == 3 {
 			return fail(502, "模型连续三次返回无效操作或输出格式，本次生成已停止")
 		}
-		feedback, _ := json.Marshal(Object{"error": limitTextBytes(err.Error(), 900), "previousOutput": limitTextBytes(string(raw), 1800)})
-		suffix := "\n\n上一轮输出未通过校验。依据原始任务和 JSON Schema 重新输出完整对象，仅修正错误。以下 JSON 是校验资料：\n" + string(feedback)
+		feedbackObj := Object{"error": limitTextBytes(err.Error(), 900), "previousOutput": limitTextBytes(string(raw), 1800)}
+		if schema := req.format["schema"]; schema != nil {
+			feedbackObj["schema"] = schema
+		}
+		feedback, _ := json.Marshal(feedbackObj)
+		suffix := "\n\n上一轮输出未通过校验。依据原始任务和 JSON Schema 重新输出单个纯 JSON 对象（不要使用 Markdown 代码块），仅修正错误。以下 JSON 是校验资料：\n" + string(feedback)
+		if state.Plan != nil && estimateContextTokens(suffix) > state.Plan.InputBudget-state.Plan.InputTokens {
+			delete(feedbackObj, "schema")
+			feedback, _ = json.Marshal(feedbackObj)
+			suffix = "\n\n上一轮输出未通过校验。依据原始任务和 JSON Schema 重新输出完整对象，仅修正错误。以下 JSON 是校验资料：\n" + string(feedback)
+		}
 		if state.Plan != nil && estimateContextTokens(suffix) > state.Plan.InputBudget-state.Plan.InputTokens {
 			suffix = "\n请修正上次错误并只输出符合 Schema 的对象。" + limitTextBytes(err.Error(), 180)
 			if estimateContextTokens(suffix) > state.Plan.InputBudget-state.Plan.InputTokens {

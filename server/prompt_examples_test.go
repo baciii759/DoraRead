@@ -13,9 +13,20 @@ func TestJSONPromptExamplesAreValidAndCompatible(t *testing.T) {
 		"document edit":    documentEditJSONExample,
 		"supplement new":   supplementNewJSONExample,
 		"supplement reuse": supplementExistingJSONExample,
+		"mcp call":         mcpDecisionCallExample,
+		"mcp finish":       mcpDecisionFinishExample,
 	} {
 		if !json.Valid([]byte(value)) {
 			t.Errorf("%s example is not valid JSON: %s", name, value)
+		}
+	}
+
+	for name, value := range map[string]string{
+		"mcp call":   mcpDecisionCallExample,
+		"mcp finish": mcpDecisionFinishExample,
+	} {
+		if err := validateJSONSchema([]byte(value), mcpDecisionFormat()["schema"]); err != nil {
+			t.Errorf("%s example failed schema validation: %v", name, err)
 		}
 	}
 
@@ -62,6 +73,11 @@ func TestJSONPromptsEmbedExamples(t *testing.T) {
 			name:         "supplement",
 			prompt:       fallbackPrompt(doraPromptSupplement),
 			requiredText: []string{"输出格式示例", supplementNewJSONExample, supplementExistingJSONExample},
+		},
+		{
+			name:         "mcp planner",
+			prompt:       mcpPlannerRules,
+			requiredText: []string{"输出格式示例", mcpDecisionCallExample, mcpDecisionFinishExample, `action="call"`, `action="finish"`},
 		},
 	}
 	for _, test := range cases {
